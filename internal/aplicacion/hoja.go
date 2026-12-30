@@ -1,0 +1,301 @@
+package aplicacion
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/google/uuid"
+
+	"github.com/sygns13/sisventas-v2-inventario/internal/dominio"
+)
+
+const (
+	// maxLineas de un documento (maxItems del contrato).
+	maxLineas = 500
+	// maxMovimientos por documento: MovimientoInventarioRegistrado los lleva
+	// todos y NATS admite 1 MB por mensaje (cada uno ocupa hasta ~560 bytes).
+	maxMovimientos = 1500
+	// loteEventos: eventos que se encolan por vez.
+	loteEventos = 500
+)
+
+const (
+	msgNoExisteProducto = "El producto no existe."
+	msgNoExisteUnidad   = "La unidad no es del producto."
+	msgNoExisteLote     = "El lote no existe para ese producto y establecimiento."
+	msgSinLotes         = "El producto no trabaja con lotes."
+	msgRango            = "La cantidad supera el máximo admitido."
+	msgBaseCero         = "En la unidad base la cantidad queda en 0."
+)
+
+func campoLinea(i int, campo string) string { return fmt.Sprintf("lineas[%d].%s", i, campo) }
+
+// hoja de trabajo de un documento: las filas ya bloqueadas, los movimientos
+// que se van aplicando sobre ellas en memoria y los errores por línea.
+type hoja struct {
+	s         *Servicio
+	doc       dominio.Documento
+	hoy       dominio.Fecha
+	productos map[uuid.UUID]dominio.Producto
+	errs      dominio.Errores
+
+	antes       map[uuid.UUID]dominio.Existencia // por producto
+	existencias map[uuid.UUID]*dominio.Existencia
+	lotes       map[uuid.UUID]*dominio.Lote
+	nuevos      map[uuid.UUID]bool // lotes que crea el documento
+
+	// Lo que cambió, en orden de aparición.
+	tocadas      []uuid.UUID
+	lotesTocados []uuid.UUID
+	yaTocada     map[uuid.UUID]bool // productos y lotes: los UUID no se repiten entre sí
+}
+
+// abrirHoja comprueba el establecimiento (R176: solo activo) y lee los
+// productos. Sus errores quedan en errs.
+func (s *Servicio) abrirHoja(ctx context.Context, tx Tx, doc dominio.Documento, productos []uuid.UUID) (*hoja, error) {
+	h := &hoja{
+		s: s, doc: doc, errs: dominio.Errores{},
+		antes: map[uuid.UUID]dominio.Existencia{}, existencias: map[uuid.UUID]*dominio.Existencia{},
+		lotes: map[uuid.UUID]*dominio.Lote{}, nuevos: map[uuid.UUID]bool{}, yaTocada: map[uuid.UUID]bool{},
+	}
+	activo, existe, err := tx.EstablecimientoActivo(ctx, doc.EstablecimientoID)
+	switch {
+	case err != nil:
+		return nil, err
+	case !existe:
+		h.errs.Agregar("establecimientoId", "El establecimiento no existe.")
+	case !activo:
+		h.errs.Agregar("establecimientoId", "El establecimiento está inactivo: solo admite transferencias.")
+	}
+	h.productos, err = tx.Productos(ctx, unicos(productos))
+	return h, err
+}
+
+// aBase convierte una cantidad a unidad base; un error queda en campo.
+func (h *hoja) aBase(campo string, cantidad, factor dominio.Decimal) dominio.Decimal {
+	base, err := cantidad.Por(factor)
+	switch {
+	case err != nil:
+		h.errs.Agregar(campo, msgRango)
+	case base == 0 && cantidad > 0:
+		h.errs.Agregar(campo, msgBaseCero)
+	}
+	return base
+}
+
+// bloquear toma las existencias de los productos (creando las de crear) y los
+// lotes, en ese orden, y fija la hora del documento.
+func (h *hoja) bloquear(ctx context.Context, tx Tx, productos, crear, lotes, elegir []uuid.UUID) error {
+	est := h.doc.EstablecimientoID
+	if len(crear) > 0 {
+		if err := tx.CrearExistencias(ctx, est, unicos(crear)); err != nil {
+			return err
+		}
+	}
+	es, err := tx.ExistenciasParaActualizar(ctx, est, unicos(productos))
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		h.ponerExistencia(e)
+	}
+	for _, p := range productos {
+		if h.existencias[p] == nil {
+			h.ponerExistencia(dominio.Existencia{ProductoID: p, EstablecimientoID: est})
+		}
+	}
+	if len(lotes)+len(elegir) > 0 {
+		ls, err := tx.LotesParaActualizar(ctx, est, unicos(lotes), unicos(elegir))
+		if err != nil {
+			return err
+		}
+		for _, l := range ls {
+			h.lotes[l.ID] = &l
+		}
+	}
+	h.doc.CreadoEn, err = tx.Ahora(ctx)
+	h.hoy = dominio.FechaLima(h.doc.CreadoEn)
+	return err
+}
+
+func (h *hoja) ponerExistencia(e dominio.Existencia) {
+	e.Minimo = h.productos[e.ProductoID].Minimo
+	h.antes[e.ProductoID] = e
+	h.existencias[e.ProductoID] = &e
+}
+
+// lote bloqueado de esa línea; nil (con el error puesto) si no es del
+// producto en el establecimiento.
+func (h *hoja) lote(i int, id, producto uuid.UUID) *dominio.Lote {
+	l := h.lotes[id]
+	if l == nil || l.ProductoID != producto || l.EstablecimientoID != h.doc.EstablecimientoID {
+		h.errs.Agregar(campoLinea(i, "loteId"), msgNoExisteLote)
+		return nil
+	}
+	return l
+}
+
+// lotesDe: los lotes bloqueados del producto en el establecimiento.
+func (h *hoja) lotesDe(producto uuid.UUID) []*dominio.Lote {
+	var ls []*dominio.Lote
+	for _, l := range h.lotes {
+		if l.ProductoID == producto && l.EstablecimientoID == h.doc.EstablecimientoID {
+			ls = append(ls, l)
+		}
+	}
+	return ls
+}
+
+// mover aplica una variación (con signo) a la existencia y al lote, y agrega
+// su movimiento (INV-R3). costo es el del movimiento; con ingreso = true
+// recalcula el promedio (R596). El llamador ya validó el disponible.
+func (h *hoja) mover(producto uuid.UUID, l *dominio.Lote, cantidad dominio.Decimal, costo *dominio.Decimal, ingreso bool, origen *dominio.Origen) error {
+	e := h.existencias[producto]
+	if ingreso {
+		promedio, err := dominio.CostoPromedio(e.Fisico, e.CostoPromedio, cantidad, costo)
+		if err != nil {
+			return err
+		}
+		if e.CostoPromedio = promedio; costo == nil {
+			costo = promedio
+		}
+	} else {
+		costo = e.CostoPromedio
+	}
+	fisico, err := e.Fisico.Mas(cantidad)
+	if err != nil {
+		return err
+	}
+	id, err := h.s.id()
+	if err != nil {
+		return err
+	}
+	m := dominio.Movimiento{
+		ID: id, Tipo: h.doc.Tipo, ProductoID: producto, EstablecimientoID: h.doc.EstablecimientoID,
+		Cantidad: cantidad, Saldo: fisico, Costo: costo, PromedioResultante: e.CostoPromedio, Origen: origen,
+		FechaNegocio: h.hoy, RegistradoEn: h.doc.CreadoEn,
+	}
+	e.Fisico = fisico
+	h.tocar(&h.tocadas, producto)
+	if l != nil {
+		// No desborda: el lote nunca supera a la existencia.
+		l.Fisico += cantidad
+		l.Activo = l.Activo || cantidad > 0 // un ingreso reactiva el lote (R603)
+		m.LoteID = &l.ID
+		h.tocar(&h.lotesTocados, l.ID)
+	}
+	h.doc.Movimientos = append(h.doc.Movimientos, m)
+	return nil
+}
+
+func (h *hoja) tocar(lista *[]uuid.UUID, id uuid.UUID) {
+	if !h.yaTocada[id] {
+		h.yaTocada[id] = true
+		*lista = append(*lista, id)
+	}
+}
+
+// guardar escribe el documento y publica sus eventos. Con algún error
+// pendiente no escribe nada.
+func (h *hoja) guardar(ctx context.Context, tx Tx) (dominio.Documento, error) {
+	if len(h.doc.Movimientos) > maxMovimientos {
+		h.errs.Agregar("lineas", fmt.Sprintf("El documento genera más de %d movimientos: divídalo.", maxMovimientos))
+	}
+	if err := h.errs.Err(); err != nil {
+		return dominio.Documento{}, err
+	}
+	var insertar, actualizar, lotes []dominio.Lote
+	for _, id := range h.lotesTocados {
+		l := h.lotes[id]
+		l.Version++
+		if lotes = append(lotes, *l); h.nuevos[id] {
+			insertar = append(insertar, *l)
+		} else {
+			actualizar = append(actualizar, *l)
+		}
+	}
+	existencias := make([]dominio.Existencia, 0, len(h.tocadas))
+	for _, p := range h.tocadas {
+		e := h.existencias[p]
+		e.Version++
+		existencias = append(existencias, *e)
+	}
+	if len(existencias) > 0 {
+		if err := tx.GuardarExistencias(ctx, existencias); err != nil {
+			return dominio.Documento{}, err
+		}
+	}
+	if len(insertar) > 0 {
+		if err := tx.InsertarLotes(ctx, insertar); err != nil {
+			return dominio.Documento{}, err
+		}
+	}
+	if len(actualizar) > 0 {
+		if err := tx.GuardarLotes(ctx, actualizar); err != nil {
+			return dominio.Documento{}, err
+		}
+	}
+	if err := tx.InsertarDocumento(ctx, h.doc); err != nil {
+		return dominio.Documento{}, err
+	}
+	return h.doc, publicar(ctx, tx, h.eventos(existencias, lotes))
+}
+
+// eventos del documento. Sin movimientos (un conteo sin diferencias, R604) no
+// hay ninguno.
+func (h *hoja) eventos(existencias []dominio.Existencia, lotes []dominio.Lote) []Evento {
+	if len(h.doc.Movimientos) == 0 {
+		return nil
+	}
+	evs := []Evento{{Tipo: TipoMovimientoRegistrado, Agregado: h.doc.ID, Version: 1, Data: VistaDocumento(h.doc)}}
+	evs = append(evs, eventosLote(lotes)...)
+	for _, e := range existencias {
+		evs = append(evs, Evento{Tipo: TipoStockActualizado, Agregado: e.ProductoID, Version: e.Version, Data: VistaExistencia(e)})
+		if dominio.CruzoMinimo(h.antes[e.ProductoID], e) {
+			evs = append(evs, Evento{Tipo: TipoStockBajoMinimo, Agregado: e.ProductoID, Version: e.Version, Data: VistaExistencia(e)})
+		}
+	}
+	return evs
+}
+
+func eventosLote(ls []dominio.Lote) []Evento {
+	evs := make([]Evento, 0, len(ls))
+	for _, l := range ls {
+		evs = append(evs, Evento{Tipo: TipoLoteActualizado, Agregado: l.ID, Version: int64(l.Version), Data: VistaLote(l)})
+	}
+	return evs
+}
+
+func publicar(ctx context.Context, tx Tx, evs []Evento) error {
+	for lote := range slices.Chunk(evs, loteEventos) {
+		if err := tx.Publicar(ctx, lote...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// nuevoDocumento con lo común; la hora la fija hoja.bloquear.
+func (s *Servicio) nuevoDocumento(tipo dominio.TipoDocumento, actor string, establecimiento uuid.UUID, motivoCodigo string, motivo *string) (dominio.Documento, error) {
+	id, err := s.id()
+	return dominio.Documento{
+		ID: id, Tipo: tipo, EstablecimientoID: establecimiento, MotivoCodigo: motivoCodigo, Motivo: motivo,
+		CreadoPor: actor,
+	}, err
+}
+
+func validarLineas(errs dominio.Errores, n int) {
+	switch {
+	case n == 0:
+		errs.Agregar("lineas", "Debe tener al menos una línea.")
+	case n > maxLineas:
+		errs.Agregar("lineas", fmt.Sprintf("No puede tener más de %d líneas.", maxLineas))
+	}
+}
+
+func unicos(ids []uuid.UUID) []uuid.UUID {
+	ids = slices.Clone(ids)
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
+	return slices.Compact(ids)
+}

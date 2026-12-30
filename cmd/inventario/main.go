@@ -28,10 +28,13 @@ import (
 	"github.com/sygns13/sisventas-v2-libs-go/datos"
 	"github.com/sygns13/sisventas-v2-libs-go/eventos"
 	"github.com/sygns13/sisventas-v2-libs-go/httpx"
+	"github.com/sygns13/sisventas-v2-libs-go/idem"
 	"github.com/sygns13/sisventas-v2-libs-go/obs"
 
 	httpapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/http"
 	natsapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/nats"
+	"github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/pg"
+	"github.com/sygns13/sisventas-v2-inventario/internal/aplicacion"
 	"github.com/sygns13/sisventas-v2-inventario/internal/particiones"
 	"github.com/sygns13/sisventas-v2-inventario/internal/permisos"
 	"github.com/sygns13/sisventas-v2-inventario/migrations"
@@ -133,6 +136,8 @@ func run() error {
 	cfg.HTTP.Checks = []httpx.Check{datos.Check(poolApp), eventos.Check(ncRelay), eventos.Check(ncCons), auth.Check(verificador)}
 	srv := httpx.NewServer(cfg.HTTP, httpapi.Rutas(httpapi.Opciones{
 		Autenticacion: auth.HTTPMiddleware(verificador),
+		Idempotencia:  idem.Middleware(poolApp, idem.Opciones{}),
+		Inventario:    aplicacion.NuevoServicio(pg.NuevoRepositorio(poolApp)),
 	}))
 
 	g, gctx := errgroup.WithContext(ctx)

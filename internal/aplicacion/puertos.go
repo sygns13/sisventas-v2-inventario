@@ -1,0 +1,83 @@
+package aplicacion
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/sygns13/sisventas-v2-inventario/internal/dominio"
+)
+
+// EstadoInventario del tenant (H-INV-09, ADR-014).
+type EstadoInventario string
+
+// Estados del inventario. Vacío: aún no llegó la réplica de Organización; se
+// trata como encendido, igual que en Catálogo.
+const (
+	Activo        EstadoInventario = "ACTIVO"
+	Apagado       EstadoInventario = "APAGADO"
+	Inicializando EstadoInventario = "INICIALIZANDO"
+)
+
+// Repositorio abre transacciones del tenant del contexto.
+type Repositorio interface {
+	// EnTx ejecuta fn en una transacción con RLS del tenant del contexto:
+	// commit si devuelve nil, rollback si no. Ante un deadlock o un conflicto de
+	// serialización vuelve a ejecutar fn desde cero (INV-NF3).
+	EnTx(ctx context.Context, fn func(tx Tx) error) error
+}
+
+// Tx: lo que los casos de uso hacen dentro de una transacción. Los métodos
+// …ParaActualizar bloquean las filas hasta el fin de la transacción.
+type Tx interface {
+	EstadoInventario(ctx context.Context) (EstadoInventario, error)
+	// EstablecimientoActivo: existe es false si no está en la réplica.
+	EstablecimientoActivo(ctx context.Context, id uuid.UUID) (activo, existe bool, err error)
+	// Productos con sus unidades; los que no existen faltan en el mapa.
+	Productos(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]dominio.Producto, error)
+	// Ahora: reloj de la BD (INV-R8). Leído con las existencias bloqueadas, el
+	// orden de registro del kardex coincide con el de sus saldos.
+	Ahora(ctx context.Context) (time.Time, error)
+
+	// CrearExistencias crea en 0 las que falten, para poder bloquearlas.
+	CrearExistencias(ctx context.Context, establecimiento uuid.UUID, productos []uuid.UUID) error
+	// ExistenciasParaActualizar: las que no existen faltan en el resultado. Sin
+	// Minimo, que es del producto.
+	ExistenciasParaActualizar(ctx context.Context, establecimiento uuid.UUID, productos []uuid.UUID) ([]dominio.Existencia, error)
+	// LotesParaActualizar: los de ids y todos los que tienen disponible de los
+	// productos de elegir en el establecimiento.
+	LotesParaActualizar(ctx context.Context, establecimiento uuid.UUID, ids, elegir []uuid.UUID) ([]dominio.Lote, error)
+	// MayorOrden de los lotes activos de cada producto; sin lotes, falta en el mapa.
+	MayorOrden(ctx context.Context, establecimiento uuid.UUID, productos []uuid.UUID) (map[uuid.UUID]int, error)
+	// CodigosLoteEnUso: cuáles ya tiene otro lote (≠ excluir) de su producto en
+	// el establecimiento, sin distinguir mayúsculas.
+	CodigosLoteEnUso(ctx context.Context, establecimiento uuid.UUID, codigos []CodigoLote, excluir uuid.UUID) (map[CodigoLote]bool, error)
+	// LoteParaActualizar devuelve dominio.ErrNoEncontrado si no existe en el tenant.
+	LoteParaActualizar(ctx context.Context, id uuid.UUID) (dominio.Lote, error)
+	LotesActivosParaActualizar(ctx context.Context, establecimiento, producto uuid.UUID) ([]dominio.Lote, error)
+
+	InsertarLotes(ctx context.Context, ls []dominio.Lote) error
+	GuardarLotes(ctx context.Context, ls []dominio.Lote) error
+	// GuardarExistencias escribe físico, costo promedio y versión.
+	GuardarExistencias(ctx context.Context, es []dominio.Existencia) error
+	// InsertarDocumento con sus movimientos.
+	InsertarDocumento(ctx context.Context, d dominio.Documento) error
+
+	// Publicar encola los eventos en el outbox, en orden (ADR-015).
+	Publicar(ctx context.Context, evs ...Evento) error
+}
+
+// CodigoLote de un producto.
+type CodigoLote struct {
+	ProductoID uuid.UUID `json:"producto_id"`
+	Codigo     string    `json:"codigo"`
+}
+
+// Evento para el outbox: Data es el estado completo del agregado.
+type Evento struct {
+	Tipo     string
+	Agregado uuid.UUID
+	Version  int64
+	Data     any
+}

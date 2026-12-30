@@ -1,0 +1,199 @@
+// Package contratos mantiene copias versionadas de lo que Inventario usa del
+// repo contratos, con un manifiesto SHA-256 cada una (R180). Así las pruebas
+// corren también en la CI del servicio, donde no está ese repo.
+//
+//   - Eventos: los de Catálogo y Organización que se consumen, esquema y
+//     ejemplo, en contratos/eventos/. Las pruebas pasan los ejemplos por los
+//     consumidores.
+//   - Proto: el gRPC de Catálogo y Organización (cliente de SolicitarSnapshots)
+//     en contratos/proto/, la fuente de los stubs (task proto:gen).
+package contratos
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Manifiesto: "<sha256>  <ruta relativa>" por línea, ordenado.
+const Manifiesto = "MANIFIESTO.sha256"
+
+// Copia describe qué se copia de un directorio de contratos: archivos con
+// Sufijo bajo las rutas de Incluir (relativas, con "/"; una que termina en
+// "/" incluye los archivos de ese directorio, sin subdirectorios).
+type Copia struct {
+	Nombre  string // para los mensajes: "eventos", "proto"
+	Sync    string // tarea que regenera la copia
+	Sufijo  string
+	Incluir []string
+}
+
+// Eventos que consume Inventario.
+var Eventos = Copia{
+	Nombre: "eventos", Sync: "task contratos:sync", Sufijo: ".json",
+	Incluir: []string{
+		"_comun/", "_tipos/catalogo.v1.schema.json", "_tipos/organizacion.v1.schema.json",
+		"catalogo/ProductoRegistrado.v1.schema.json", "catalogo/ejemplos/ProductoRegistrado.v1.json",
+		"catalogo/ProductoActualizado.v1.schema.json", "catalogo/ejemplos/ProductoActualizado.v1.json",
+		"catalogo/ProductoDadoDeBaja.v1.schema.json", "catalogo/ejemplos/ProductoDadoDeBaja.v1.json",
+		"catalogo/CatalogoSnapshot.v1.schema.json", "catalogo/ejemplos/CatalogoSnapshot.v1.json",
+		"organizacion/EstablecimientoActualizado.v1.schema.json", "organizacion/ejemplos/EstablecimientoActualizado.v1.json",
+		"organizacion/ModulosEmpresaActualizados.v1.schema.json", "organizacion/ejemplos/ModulosEmpresaActualizados.v1.json",
+		"organizacion/OrganizacionSnapshot.v1.schema.json", "organizacion/ejemplos/OrganizacionSnapshot.v1.json",
+	},
+}
+
+// Proto: el gRPC de los servicios que alimentan las réplicas.
+var Proto = Copia{
+	Nombre: "proto", Sync: "task contratos:sync", Sufijo: ".proto",
+	Incluir: []string{"sv/catalogo/v1/", "sv/organizacion/v1/"},
+}
+
+func (c Copia) incluido(rel string) bool {
+	if !strings.HasSuffix(rel, c.Sufijo) {
+		return false
+	}
+	for _, p := range c.Incluir {
+		if rel == p || (strings.HasSuffix(p, "/") && strings.HasPrefix(rel, p) && !strings.Contains(rel[len(p):], "/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// Archivos lista los archivos incluidos bajo dir (rutas relativas, ordenadas).
+func (c Copia) Archivos(dir string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(dir, func(ruta string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, ruta)
+		if err != nil {
+			return err
+		}
+		if rel = filepath.ToSlash(rel); c.incluido(rel) {
+			out = append(out, rel)
+		}
+		return nil
+	})
+	slices.Sort(out)
+	return out, err
+}
+
+// Copiar reemplaza destino con los archivos de origen y escribe el
+// manifiesto.
+func (c Copia) Copiar(origen, destino string) error {
+	archivos, err := c.Archivos(origen)
+	if err != nil {
+		return fmt.Errorf("contratos: listar %s: %w", origen, err)
+	}
+	if len(archivos) == 0 {
+		return fmt.Errorf("contratos: %s no tiene %s para inventario", origen, c.Nombre)
+	}
+	if err := os.RemoveAll(destino); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(destino, 0o750); err != nil {
+		return err
+	}
+	// os.Root: las rutas relativas no pueden salir de origen ni de destino.
+	src, err := os.OpenRoot(origen)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	dst, err := os.OpenRoot(destino)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dst.Close() }()
+	var man bytes.Buffer
+	for _, rel := range archivos {
+		b, err := src.ReadFile(rel)
+		if err != nil {
+			return err
+		}
+		if err := dst.MkdirAll(path.Dir(rel), 0o750); err != nil {
+			return err
+		}
+		if err := dst.WriteFile(rel, b, 0o600); err != nil {
+			return err
+		}
+		suma := sha256.Sum256(b)
+		fmt.Fprintf(&man, "%s  %s\n", hex.EncodeToString(suma[:]), rel)
+	}
+	return dst.WriteFile(Manifiesto, man.Bytes(), 0o600)
+}
+
+// Verificar comprueba que la copia de dir cumple su manifiesto: mismos
+// archivos y mismos SHA-256.
+func (c Copia) Verificar(dir string) error {
+	esperados, err := c.Manifiesto(dir)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	archivos, err := c.Archivos(dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, rel := range archivos {
+		b, err := root.ReadFile(rel)
+		if err != nil {
+			return err
+		}
+		suma := sha256.Sum256(b)
+		switch esperada, ok := esperados[rel]; {
+		case !ok:
+			errs = append(errs, fmt.Errorf("%s no está en el manifiesto", rel))
+		case esperada != hex.EncodeToString(suma[:]):
+			errs = append(errs, fmt.Errorf("%s: SHA-256 distinto del manifiesto", rel))
+		}
+		delete(esperados, rel)
+	}
+	for rel := range esperados {
+		errs = append(errs, fmt.Errorf("%s falta en la copia", rel))
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("contratos: copia de %s alterada (ejecutar `%s`): %w", c.Nombre, c.Sync, errors.Join(errs...))
+	}
+	return nil
+}
+
+// Manifiesto lee el manifiesto de la copia de dir: ruta relativa → SHA-256.
+func (c Copia) Manifiesto(dir string) (map[string]string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("contratos: %w (ejecutar `%s`)", err, c.Sync)
+	}
+	defer func() { _ = root.Close() }()
+	man, err := root.ReadFile(Manifiesto)
+	if err != nil {
+		return nil, fmt.Errorf("contratos: %w (ejecutar `%s`)", err, c.Sync)
+	}
+	esperados := map[string]string{}
+	sc := bufio.NewScanner(bytes.NewReader(man))
+	for sc.Scan() {
+		suma, rel, ok := strings.Cut(sc.Text(), "  ")
+		if !ok {
+			return nil, fmt.Errorf("contratos: línea de manifiesto inválida %q", sc.Text())
+		}
+		esperados[rel] = suma
+	}
+	return esperados, sc.Err()
+}

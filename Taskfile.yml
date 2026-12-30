@@ -5,6 +5,9 @@ dotenv: ["../plataforma/.env", "../plataforma/versions.env"]
 
 vars:
   SVC: inventario
+  # Plugins de task proto:gen (protoc-gen-go = versión de google.golang.org/protobuf en go.mod).
+  PROTOC_GEN_GO: v1.36.12
+  PROTOC_GEN_GO_GRPC: v1.6.2
   # Montaje para contenedores de herramientas: sisventas-v2/ completo (go.mod: replace => ../libs-go).
   RAIZ: "{{.ROOT_DIR}}/.."
   GOCACHE_VOL: -v sv-gomodcache:/go/pkg/mod -v sv-gobuildcache:/root/.cache/go-build
@@ -19,7 +22,7 @@ tasks:
     cmds: [go build ./...]
 
   test:
-    desc: "Pruebas unitarias (sin Docker). Una sola: task test -- -run TestNuevoPing ./internal/dominio"
+    desc: "Pruebas unitarias (sin Docker). Una sola: task test -- -run TestPolitica ./internal/permisos"
     cmds: ["go test -short {{if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}./...{{end}}"]
 
   test:integracion:
@@ -46,8 +49,31 @@ tasks:
     cmds:
       - docker run --rm -v "{{.ROOT_DIR}}:/src" -w /src {{.SV_IMG_SQLC}} generate
 
+  contratos:sync:
+    desc: "Copia los eventos que se consumen y los proto de Catálogo y Organización (../contratos/{eventos,proto} → contratos/) con manifiesto SHA-256"
+    cmds: [go run ./cmd/contratos]
+
+  contratos:verificar:
+    desc: Copias contra su manifiesto e iguales a contratos (si está el repo); stubs gRPC al día
+    cmds: [go test -count=1 ./internal/contratos ./internal/adaptadores/grpc/pb]
+
+  proto:gen:
+    desc: Regenera los stubs gRPC (internal/adaptadores/grpc/pb) desde contratos/proto con buf y plugins locales (contenedor)
+    cmds:
+      - >-
+        docker run --rm -v "{{.ROOT_DIR}}:/src" {{.GOCACHE_VOL}} -v sv-gobin:/go/bin -e GOFLAGS=-buildvcs=false -w /src {{.SV_IMG_GO}}
+        sh -c "go install github.com/bufbuild/buf/cmd/buf@v{{.SV_BUF}} &&
+        go install google.golang.org/protobuf/cmd/protoc-gen-go@{{.PROTOC_GEN_GO}} &&
+        go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@{{.PROTOC_GEN_GO_GRPC}} &&
+        rm -rf internal/adaptadores/grpc/pb/sv && buf generate &&
+        cp contratos/proto/MANIFIESTO.sha256 internal/adaptadores/grpc/pb/PROTO.sha256"
+
+  replicas:
+    desc: "Pide los snapshots de Organización y Catálogo de una o más empresas: task replicas -- -tenant <uuid> [-tenant <uuid>]"
+    cmds: ['docker exec sisventas-v2-{{.SVC}}-1 /{{.SVC}} replicas {{.CLI_ARGS}}']
+
   up:
-    desc: Construye y levanta el servicio en el stack local (requiere `task up` en plataforma)
+    desc: Construye y levanta el servicio en el stack local (o, con lo que necesita, `task up:inventario` en plataforma)
     cmds: ['task -d ../plataforma servicio:up SVC={{.SVC}}']
 
   logs:
@@ -56,5 +82,5 @@ tasks:
     cmds: ['docker logs -f --tail 200 sisventas-v2-{{.SVC}}-1']
 
   e2e:
-    desc: "Punta a punta por Traefik: HTTP → outbox → NATS → consumidor, traza en Tempo y p95 del outbox"
-    cmds: [go test -tags e2e -count=1 -v ./test/e2e]
+    desc: "Punta a punta contra el stack (`task up:inventario` en plataforma): borde, snapshots → réplicas iguales al origen"
+    cmds: ['go test -tags e2e -count=1 -v {{.CLI_ARGS}} ./test/e2e']

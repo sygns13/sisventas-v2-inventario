@@ -1,11 +1,13 @@
 # sisventas-v2 · inventario
 
-Servicio Go de la v2 de Sistema de Ventas, generado desde `plataforma/templates/go-service`.
+Existencias, lotes, reservas, kardex y transferencias de la v2 de Sistema de Ventas (Go).
 
 ```
-task up      # (antes: task up en ../plataforma)
-task test    # unitarias
-task e2e     # Traefik → servicio → outbox → NATS → consumidor + traza en Tempo
+task up:inventario                # en ../plataforma: stack, organizacion, catalogo e inventario
+task test                         # unitarias
+task test:integracion             # PostgreSQL y NATS en Testcontainers
+task replicas -- -tenant <uuid>   # carga las réplicas de una empresa
+task e2e                          # contra el stack
 ```
 
 API: `https://app.sisventas.localhost/api/inventario` (contrato en `contratos/openapi/inventario.v1.yaml`).

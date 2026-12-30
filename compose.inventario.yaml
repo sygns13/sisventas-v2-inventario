@@ -27,6 +27,12 @@ services:
       # JWT del IdP (libs-go/auth, ADR-019): iss = URL pública; JWKS por la red interna (R127)
       SV_IDP_ISSUER: https://auth.${SV_DOMINIO:-sisventas.localhost}/realms/sisventas
       SV_IDP_JWKS_URL: http://keycloak:8080/realms/sisventas/protocol/openid-connect/certs
+      # inventario replicas: pide los snapshots de Organización y Catálogo con la cuenta svc-inventario
+      SV_IDP_TOKEN_URL: http://keycloak:8080/realms/sisventas/protocol/openid-connect/token
+      SV_IDP_CLIENT_ID: svc-inventario
+      SV_IDP_CLIENT_SECRET: ${SV_IDP_CLIENT_INVENTARIO_SECRET:?falta plataforma/.env (task env)}
+      SV_ORGANIZACION_GRPC: organizacion:9090
+      SV_CATALOGO_GRPC: catalogo:9090
       SV_PG_DSN_APP: postgres://inventario_app:${SV_PG_INVENTARIO_APP_PASSWORD:?falta plataforma/.env}@postgres:5432/inventario?sslmode=disable
       SV_PG_DSN_OWNER: postgres://inventario_owner:${SV_PG_INVENTARIO_OWNER_PASSWORD:?}@postgres:5432/inventario?sslmode=disable
       SV_PG_DSN_RELAY: postgres://inventario_relay:${SV_PG_INVENTARIO_RELAY_PASSWORD:?}@postgres:5432/inventario?sslmode=disable

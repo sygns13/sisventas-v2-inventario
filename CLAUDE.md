@@ -4,27 +4,32 @@ Guía para Claude Code en este repo. Spec: [`../../.specs/07-inventario/`](../..
 
 ## Qué es
 
-Servicio Go `inventario` de la v2: REST bajo `/api/inventario` detrás de Traefik, PostgreSQL propio (database `inventario`, RLS por tenant), eventos por outbox → NATS (stream `INVENTARIO`). Trae el *walking skeleton* `pings` (POST/GET + evento `PingRegistrado` + consumidor contador) como ejemplo y prueba de humo: se reemplaza por el dominio real.
+Servicio Go `inventario` de la v2: REST bajo `/api/inventario` detrás de Traefik, PostgreSQL propio (database `inventario`, RLS por tenant), eventos por outbox → NATS (stream `INVENTARIO`). Dueño de existencias, lotes, reservas, kardex, transferencias y el estado del inventario por empresa. Hecho (T2): esquema, réplicas de Catálogo y Organización, job de particiones y contratos. Comandos REST desde T3; saga de venta en T4; gRPC y GraphQL en T8. Hasta entonces, toda ruta REST es 404 tras autenticar.
 
 ## Comandos
 
 Requisitos: Go 1.26, Docker, `task`; repos hermanos `../libs-go` (go.mod: `replace`) y `../plataforma` (`.env`, `versions.env`, stack local).
 
 - `task build` — `go build ./...`
-- `task test` — unitarias (`go test -short ./...`). **Una sola prueba:** `task test -- -run TestNuevoPing ./internal/dominio` (o `go test -short -run TestRutas ./internal/adaptadores/http`).
+- `task test` — unitarias (`go test -short ./...`). **Una sola prueba:** `task test -- -run TestReplicas ./cmd/inventario`; de integración, `go test -count=1 -run TestINVR2 ./test/integracion`.
 - `task test:integracion` — todas, con PostgreSQL y NATS en Testcontainers (`test/integracion`). `task test:race` — con `-race` en contenedor.
 - `task lint` — golangci-lint en contenedor (`.golangci.yml`); `gofmt -l .`
 - `task sqlc` — regenera `internal/adaptadores/pg/sqlc` desde `queries/*.sql` y `migrations/` (versionar el resultado).
-- `task up` — construye la imagen y levanta el servicio (perfil `servicios`). Antes, en `../plataforma`: `task up`. Logs: `task logs`.
-- `task e2e` — punta a punta por `https://app.sisventas.localhost/api/inventario` con tokens reales del IdP (401 sin token en el borde, RLS entre empresas A y B): outbox → NATS → consumidor, traza en Tempo (Grafana) y p95 del outbox. Requiere en `../identidad` `task up` y `task k6 -- semilla.js` (usuarios sintéticos).
+- `task contratos:sync` — copia de `../contratos` los eventos que se consumen y los proto de Catálogo y Organización, con manifiesto SHA-256; luego `task proto:gen` (stubs). `task contratos:verificar`.
+- `task up` — construye la imagen y levanta el servicio; con todo lo que necesita, `task up:inventario` en `../plataforma`. Logs: `task logs`.
+- `task replicas -- -tenant <uuid>` — pide los *snapshots* de esas empresas a Organización y Catálogo; las réplicas se llenan por eventos. Repetirlo es seguro.
+- `task e2e` — contra el stack: 401 en el borde, 404 del servicio, y réplicas de una empresa **borradas y recargadas** desde los *snapshots*, iguales al origen. Requiere `task up:inventario`, los usuarios sintéticos (`task k6 -- semilla.js` en `../identidad`) y una empresa en Organización (`SV_E2E_TENANT`; por defecto, la última).
 - `gitleaks detect` — escaneo de secretos.
 
 ## Arquitectura (hexagonal, 01-plataforma design §6)
 
-- `cmd/inventario/main.go`: wiring. Config `SV_*` (`config.Load`) y `SV_IDP_*` (`auth.Config`), `obs.Setup`, verificador JWT (`auth.NewVerifier`; `auth.Check` en `/health/ready`), `datos.Migrate` (rol `_owner`; primero las de plataforma de libs-go), pools `_app` (RLS) y `_relay` (outbox), **dos** conexiones NATS (relay y consumidores, R86), `httpx` + `idem`, `eventos.RunRelay`, consumidores. `inventario salud` = healthcheck (distroless, sin shell).
-- `internal/dominio`: entidades y reglas puras (sin E/S). `internal/aplicacion`: casos de uso y puertos.
-- `internal/adaptadores/http` (paquete `httpapi`): rutas chi, errores RFC 9457 (`problem`). Auth (02-identidad T6, ADR-019): `Opciones.Autenticacion` = `auth.HTTPMiddleware` (obligatorio; valida el JWT aunque la petición no venga por Traefik) + `RequiereEmpresa` (platform-admin y cuentas de servicio sin tenant → 403); el tenant sale del token (`tenant.From`), nunca de `X-Tenant-Id`. Permisos por endpoint: `auth.Require("recurso:accion")` con la política YAML del servicio en `auth.Config.Politica` (el ejemplo `pings` no exige permisos). Pruebas: `libs-go/auth/testkit` (IdP falso + `Suite`). `pg`: puertos con `datos.InTenantTx` + sqlc + `eventos.Enqueue` en la misma tx. `nats`: consumidores (`eventos.Consume`, inbox + efecto en una tx; DLQ `sv.dlq.<durable>`). `grpc`, `graphql`: vacíos hasta que la spec los pida.
-- `migrations/*.sql` (goose, embebidas): tabla de negocio con `tenant_id uuid NOT NULL`, clave con `tenant_id` y `SELECT plataforma.habilitar_rls('tabla');`.
+- `cmd/inventario/main.go`: wiring. Config `SV_*` (`config.Load`) y `SV_IDP_*` (`auth.Config`), `obs.Setup`, verificador JWT (`auth.NewVerifier`; `auth.Check` en `/health/ready`), `datos.Migrate` (rol `_owner`; primero las de plataforma de libs-go), pools `_app` (RLS) y `_relay` (outbox), **dos** conexiones NATS (relay y consumidores, R86), `httpx`, `eventos.RunRelay`, consumidores y job de particiones. Subcomandos: `salud` (healthcheck; distroless, sin shell) y `replicas` (`replicas.go`; solo él usa `SV_CATALOGO_GRPC`, `SV_ORGANIZACION_GRPC` y la cuenta `svc-inventario`).
+- `internal/dominio` y `internal/aplicacion` (reglas puras; casos de uso y puertos): los crea T3.
+- `internal/adaptadores/nats/replicas.go`: consumidores `inventario-catalogo` e `inventario-organizacion` (inbox + efecto en una tx; DLQ `sv.dlq.<durable>`). Solo aplica una versión mayor (R82); un dato fuera de contrato es `eventos.Permanente`. `estado_tenant`: módulo apagado → `APAGADO`; empresa nueva o reactivación → `INICIALIZANDO`; un *snapshot* con el módulo ya encendido no toca nada (R593).
+- `internal/particiones`: crea las particiones del kardex por adelantado (`SV_JOB_PARTICIONES_INTERVALO` 24h, `SV_JOB_PARTICIONES_MESES` 3) con la función `crear_particion_movimientos`, porque `_app` no tiene DDL.
+- `internal/adaptadores/remotos`: gRPC a Catálogo y Organización. `internal/permisos`: `politica.yaml` rol → permisos. `internal/contratos`: qué se copia de `../contratos`.
+- `internal/adaptadores/http` (paquete `httpapi`): rutas chi, errores RFC 9457 (`problem`). `Opciones.Autenticacion` = `auth.HTTPMiddleware` (valida el JWT aunque la petición no venga por Traefik) + `RequiereEmpresa`; el tenant sale del token, nunca de `X-Tenant-Id`. Permisos por endpoint: `auth.Require(permisos.Movimientos)`. Pruebas: `libs-go/auth/testkit`.
+- `migrations/*.sql` (goose, embebidas): tabla de negocio con `tenant_id uuid NOT NULL`, FK compuestas con `tenant_id` y `SELECT plataforma.habilitar_rls('tabla');`; agregarla a `tablasTenant` en `test/integracion/esquema_test.go` (la prueba lo exige). INV-R2 (sin negativos) son `CHECK` de `existencias` y `lotes`. `movimientos` está particionada por mes (UTC) y es solo de alta; siempre se usa la tabla padre.
 - `compose.inventario.yaml`: fragmento incluido por `plataforma/compose.servicios.yaml` (labels de Traefik con `sv-ratelimit@file,sv-forwardauth@file`, en ese orden: `task borde:verificar` en plataforma, R143/R144; redes `sv-edge`/`sv-internal`, DSN y NATS desde `plataforma/.env`, `SV_IDP_ISSUER` público y `SV_IDP_JWKS_URL` interno).
 - `Dockerfile`: multi-stage → distroless `nonroot`; libs-go entra como contexto adicional (`--build-context libs-go=../libs-go`).
 

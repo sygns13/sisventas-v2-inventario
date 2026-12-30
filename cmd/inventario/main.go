@@ -2,11 +2,12 @@
 //
 // Wiring: config → obs → verificador JWT (libs-go/auth, JWKS del IdP) →
 // migraciones (rol _owner) → pools _app y _relay → dos conexiones NATS (relay
-// y consumidores, R86) → HTTP + relay del outbox + consumidores, hasta
-// SIGINT/SIGTERM.
+// y consumidores, R86) → HTTP + relay del outbox + consumidores de réplicas +
+// job de particiones, hasta SIGINT/SIGTERM.
 //
-//	inventario          sirve
-//	inventario salud    GET /health/ready local (healthcheck del contenedor distroless)
+//	inventario                               sirve
+//	inventario salud                         GET /health/ready local (healthcheck del contenedor distroless)
+//	inventario replicas -tenant <uuid>...    pide los snapshots de Organización y Catálogo de esas empresas
 package main
 
 import (
@@ -27,13 +28,12 @@ import (
 	"github.com/sygns13/sisventas-v2-libs-go/datos"
 	"github.com/sygns13/sisventas-v2-libs-go/eventos"
 	"github.com/sygns13/sisventas-v2-libs-go/httpx"
-	"github.com/sygns13/sisventas-v2-libs-go/idem"
 	"github.com/sygns13/sisventas-v2-libs-go/obs"
 
 	httpapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/http"
 	natsapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/nats"
-	"github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/pg"
-	"github.com/sygns13/sisventas-v2-inventario/internal/aplicacion"
+	"github.com/sygns13/sisventas-v2-inventario/internal/particiones"
+	"github.com/sygns13/sisventas-v2-inventario/internal/permisos"
 	"github.com/sygns13/sisventas-v2-inventario/migrations"
 )
 
@@ -42,8 +42,9 @@ const nombre = "inventario"
 // Config del servicio (prefijo SV; 01-plataforma design §9). La del
 // verificador JWT se lee aparte con el prefijo SV_IDP (auth.Config).
 type Config struct {
-	HTTP httpx.Config
-	NATS eventos.Config
+	HTTP        httpx.Config
+	NATS        eventos.Config
+	Particiones particiones.Config
 
 	Env      string `env:"ENV" default:"local"`
 	DSNApp   string `env:"PG_DSN_APP" required:"true"`   // rol inventario_app (RLS)
@@ -57,6 +58,9 @@ type Config struct {
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "salud" {
 		os.Exit(salud())
+	}
+	if len(os.Args) > 1 && os.Args[1] == "replicas" {
+		os.Exit(correrReplicas(os.Args[2:]))
 	}
 	if err := run(); err != nil {
 		slog.Error("terminó con error", slog.Any("error", err))
@@ -82,13 +86,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err := cfg.Particiones.Validar(); err != nil {
+		return err
+	}
 	// JWT validado en el servicio aunque venga por Traefik (ADR-019, H-IDN-03).
-	// Sin política: el ejemplo pings no exige permisos, solo usuario con empresa
-	// (cada servicio carga la suya: cfgIdP.Politica = auth.MustPolitica(...)).
 	cfgIdP, err := config.Load[auth.Config]("SV_IDP")
 	if err != nil {
 		return err
 	}
+	cfgIdP.Politica = permisos.Politica()
 	verificador, err := auth.NewVerifier(ctx, cfgIdP)
 	if err != nil {
 		return err
@@ -124,11 +130,9 @@ func run() error {
 	}
 	defer func() { _ = ncCons.Drain() }()
 
-	casos := aplicacion.NuevoServicio(pg.NuevoPings(poolApp))
 	cfg.HTTP.Checks = []httpx.Check{datos.Check(poolApp), eventos.Check(ncRelay), eventos.Check(ncCons), auth.Check(verificador)}
-	srv := httpx.NewServer(cfg.HTTP, httpapi.Rutas(casos, httpapi.Opciones{
+	srv := httpx.NewServer(cfg.HTTP, httpapi.Rutas(httpapi.Opciones{
 		Autenticacion: auth.HTTPMiddleware(verificador),
-		Idempotencia:  idem.Middleware(poolApp, idem.Opciones{}),
 	}))
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -137,7 +141,9 @@ func run() error {
 		return httpx.Run(gctx, srv, cfg.ApagadoGracia)
 	})
 	g.Go(func() error { return eventos.RunRelay(gctx, poolRelay, jsRelay, eventos.RelayOpts{}) })
-	g.Go(func() error { return natsapi.ConsumirContador(gctx, jsCons, poolApp) })
+	g.Go(func() error { return natsapi.ConsumirOrganizacion(gctx, jsCons, poolApp) })
+	g.Go(func() error { return natsapi.ConsumirCatalogo(gctx, jsCons, poolApp) })
+	g.Go(func() error { return particiones.Correr(gctx, poolApp, cfg.Particiones) })
 	return g.Wait()
 }
 

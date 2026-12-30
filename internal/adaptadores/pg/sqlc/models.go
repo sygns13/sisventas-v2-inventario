@@ -8,16 +8,175 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type Contadore struct {
-	TenantID uuid.UUID
-	Total    int64
+type ConteoInicial struct {
+	TenantID          uuid.UUID
+	EstablecimientoID uuid.UUID
+	Cerrado           bool
 }
 
-type Ping struct {
-	TenantID     uuid.UUID
-	ID           uuid.UUID
-	Mensaje      string
-	RegistradoEn time.Time
+type CostosReposicion struct {
+	TenantID         uuid.UUID
+	ProductoID       uuid.UUID
+	ProductoUnidadID uuid.UUID
+	Costo            pgtype.Numeric
+	ActualizadoEn    time.Time
+}
+
+type DocumentosMovimiento struct {
+	ID                       uuid.UUID
+	TenantID                 uuid.UUID
+	Tipo                     string
+	EstablecimientoID        uuid.UUID
+	EstablecimientoDestinoID pgtype.UUID
+	MotivoCodigo             pgtype.Text
+	Motivo                   pgtype.Text
+	ReferenciaTipo           pgtype.Text
+	ReferenciaID             pgtype.Text
+	EsConteoInicial          bool
+	Guia                     []byte
+	Origen                   string
+	CreadoPor                pgtype.Text
+	CreadoEn                 time.Time
+}
+
+type EstadoTenant struct {
+	TenantID      uuid.UUID
+	ModuloOn      bool
+	Estado        string
+	Version       int32
+	ModuloVersion int32
+}
+
+type EventosOmitido struct {
+	EventID    uuid.UUID
+	TenantID   uuid.UUID
+	Tipo       string
+	RecibidoEn time.Time
+}
+
+type Existencia struct {
+	TenantID          uuid.UUID
+	ProductoID        uuid.UUID
+	EstablecimientoID uuid.UUID
+	Fisico            pgtype.Numeric
+	Reservado         pgtype.Numeric
+	Disponible        pgtype.Numeric
+	CostoPromedio     pgtype.Numeric
+	Version           int64
+	ActualizadoEn     time.Time
+}
+
+type Lote struct {
+	ID                uuid.UUID
+	TenantID          uuid.UUID
+	ProductoID        uuid.UUID
+	EstablecimientoID uuid.UUID
+	Codigo            string
+	FechaIngreso      pgtype.Date
+	FechaVencimiento  pgtype.Date
+	Fisico            pgtype.Numeric
+	Reservado         pgtype.Numeric
+	Orden             int32
+	Activo            bool
+	Version           int32
+	Origen            pgtype.Text
+	LegacyID          pgtype.Int4
+}
+
+type Movimiento struct {
+	ID                      uuid.UUID
+	TenantID                uuid.UUID
+	DocumentoID             uuid.UUID
+	Tipo                    string
+	ProductoID              uuid.UUID
+	EstablecimientoID       uuid.UUID
+	LoteID                  pgtype.UUID
+	CantidadBase            pgtype.Numeric
+	SaldoBase               pgtype.Numeric
+	CostoUnitario           pgtype.Numeric
+	CostoPromedioResultante pgtype.Numeric
+	UnidadOrigenID          pgtype.UUID
+	CantidadOrigen          pgtype.Numeric
+	Factor                  pgtype.Numeric
+	FechaNegocio            pgtype.Date
+	RegistradoEn            time.Time
+}
+
+type MovimientosDefault struct {
+	ID                      uuid.UUID
+	TenantID                uuid.UUID
+	DocumentoID             uuid.UUID
+	Tipo                    string
+	ProductoID              uuid.UUID
+	EstablecimientoID       uuid.UUID
+	LoteID                  pgtype.UUID
+	CantidadBase            pgtype.Numeric
+	SaldoBase               pgtype.Numeric
+	CostoUnitario           pgtype.Numeric
+	CostoPromedioResultante pgtype.Numeric
+	UnidadOrigenID          pgtype.UUID
+	CantidadOrigen          pgtype.Numeric
+	Factor                  pgtype.Numeric
+	FechaNegocio            pgtype.Date
+	RegistradoEn            time.Time
+}
+
+type REstablecimiento struct {
+	TenantID    uuid.UUID
+	ID          uuid.UUID
+	Codigo      string
+	CodigoSunat string
+	Nombre      string
+	Direccion   string
+	Ubigeo      string
+	EsAlmacen   bool
+	Activo      bool
+	Version     int32
+}
+
+type RProducto struct {
+	TenantID      uuid.UUID
+	ID            uuid.UUID
+	Codigo        string
+	Nombre        string
+	ControlaLotes bool
+	StockMinimo   pgtype.Numeric
+	CategoriaID   uuid.UUID
+	MarcaID       pgtype.UUID
+	Activo        bool
+	Version       int32
+}
+
+type RProductoUnidade struct {
+	TenantID    uuid.UUID
+	ID          uuid.UUID
+	ProductoID  uuid.UUID
+	Nombre      string
+	Abreviatura string
+	CodigoSunat string
+	Factor      pgtype.Numeric
+	EsBase      bool
+	Activo      bool
+}
+
+type Reserva struct {
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	VentaID  uuid.UUID
+	Estado   string
+	ExpiraEn time.Time
+	CreadoEn time.Time
+}
+
+type ReservaLinea struct {
+	ReservaID         uuid.UUID
+	TenantID          uuid.UUID
+	LineaID           string
+	ProductoID        uuid.UUID
+	EstablecimientoID uuid.UUID
+	LoteID            pgtype.UUID
+	CantidadBase      pgtype.Numeric
 }

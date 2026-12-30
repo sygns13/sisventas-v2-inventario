@@ -2,9 +2,10 @@
 // repo contratos, con un manifiesto SHA-256 cada una (R180). Así las pruebas
 // corren también en la CI del servicio, donde no está ese repo.
 //
-//   - Eventos: los de Catálogo y Organización que se consumen, esquema y
-//     ejemplo, en contratos/eventos/. Las pruebas pasan los ejemplos por los
-//     consumidores.
+//   - Eventos: los de Catálogo y Organización que se consumen (esquema y
+//     ejemplo; las pruebas pasan los ejemplos por los consumidores) y el
+//     esquema de los que se publican, en contratos/eventos/. Las pruebas de
+//     integración validan el outbox contra ellos (Validador).
 //   - Proto: el gRPC de Catálogo y Organización (cliente de SolicitarSnapshots)
 //     en contratos/proto/, la fuente de los stubs (task proto:gen).
 package contratos
@@ -22,6 +23,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // Manifiesto: "<sha256>  <ruta relativa>" por línea, ordenado.
@@ -37,11 +40,11 @@ type Copia struct {
 	Incluir []string
 }
 
-// Eventos que consume Inventario.
+// Eventos que consume y publica Inventario.
 var Eventos = Copia{
 	Nombre: "eventos", Sync: "task contratos:sync", Sufijo: ".json",
 	Incluir: []string{
-		"_comun/", "_tipos/catalogo.v1.schema.json", "_tipos/organizacion.v1.schema.json",
+		"_comun/", "_tipos/catalogo.v1.schema.json", "_tipos/organizacion.v1.schema.json", "_tipos/inventario.v1.schema.json",
 		"catalogo/ProductoRegistrado.v1.schema.json", "catalogo/ejemplos/ProductoRegistrado.v1.json",
 		"catalogo/ProductoActualizado.v1.schema.json", "catalogo/ejemplos/ProductoActualizado.v1.json",
 		"catalogo/ProductoDadoDeBaja.v1.schema.json", "catalogo/ejemplos/ProductoDadoDeBaja.v1.json",
@@ -49,6 +52,8 @@ var Eventos = Copia{
 		"organizacion/EstablecimientoActualizado.v1.schema.json", "organizacion/ejemplos/EstablecimientoActualizado.v1.json",
 		"organizacion/ModulosEmpresaActualizados.v1.schema.json", "organizacion/ejemplos/ModulosEmpresaActualizados.v1.json",
 		"organizacion/OrganizacionSnapshot.v1.schema.json", "organizacion/ejemplos/OrganizacionSnapshot.v1.json",
+		"inventario/MovimientoInventarioRegistrado.v1.schema.json", "inventario/StockActualizado.v1.schema.json",
+		"inventario/StockBajoMinimo.v1.schema.json", "inventario/LoteActualizado.v1.schema.json",
 	},
 }
 
@@ -196,4 +201,44 @@ func (c Copia) Manifiesto(dir string) (map[string]string, error) {
 		esperados[rel] = suma
 	}
 	return esperados, sc.Err()
+}
+
+// Validador compila los esquemas de los eventos que publica Inventario.
+type Validador struct {
+	dir string
+	c   *jsonschema.Compiler
+}
+
+// NuevoValidador verifica la copia de dir y prepara el compilador (draft
+// 2020-12, con format).
+func NuevoValidador(dir string) (*Validador, error) {
+	if err := Eventos.Verificar(dir); err != nil {
+		return nil, err
+	}
+	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft2020)
+	c.AssertFormat()
+	return &Validador{dir: dir, c: c}, nil
+}
+
+// Validar valida el sobre JSON de un evento contra el esquema de su type
+// (pe.sisventas.inventario.<Evento>.v<N> → inventario/<Evento>.v<N>.schema.json).
+func (v *Validador) Validar(tipo string, sobre []byte) error {
+	partes := strings.Split(tipo, ".")
+	if len(partes) != 5 || partes[0] != "pe" || partes[1] != "sisventas" || partes[2] != "inventario" {
+		return fmt.Errorf("contratos: type %q no es de inventario", tipo)
+	}
+	abs, err := filepath.Abs(filepath.Join(v.dir, "inventario", partes[3]+"."+partes[4]+".schema.json"))
+	if err != nil {
+		return err
+	}
+	esquema, err := v.c.Compile(abs)
+	if err != nil {
+		return fmt.Errorf("contratos: compilar esquema de %s: %w", tipo, err)
+	}
+	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(sobre))
+	if err != nil {
+		return err
+	}
+	return esquema.Validate(inst)
 }

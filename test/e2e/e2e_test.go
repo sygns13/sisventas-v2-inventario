@@ -1,7 +1,7 @@
 //go:build e2e
 
 // Prueba de punta a punta contra el stack local (task e2e, 07-inventario T2):
-// borde (Traefik con ForwardAuth → JWT validado otra vez en el servicio) y
+// borde (Traefik con ForwardAuth → JWT validado otra vez en el servicio, con sus permisos) y
 // carga de las réplicas con `inventario replicas`: cuenta svc-inventario →
 // gRPC de Organización y Catálogo → snapshots por NATS → r_*, iguales al
 // origen.
@@ -20,6 +20,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/sygns13/sisventas-v2-libs-go/auth/testkit/kc"
 )
@@ -45,14 +47,15 @@ func cliente() *http.Client {
 func TestE2E_Borde(t *testing.T) {
 	dominio := env("SV_DOMINIO", "sisventas.localhost")
 	c := cliente()
-	pedir := func(token string) (int, string) {
+	pedir := func(token, ruta string) (int, string) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://app."+dominio+"/api/inventario/no-existe", nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://app."+dominio+"/api/inventario/"+ruta, strings.NewReader("{}"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Idempotency-Key", uuid.NewString())
 		}
 		res, err := c.Do(req)
 		if err != nil {
@@ -61,12 +64,22 @@ func TestE2E_Borde(t *testing.T) {
 		_ = res.Body.Close()
 		return res.StatusCode, res.Header.Get("Content-Type")
 	}
-	if e, ct := pedir(""); e != http.StatusUnauthorized || ct != "application/problem+json" {
+	if e, ct := pedir("", "movimientos"); e != http.StatusUnauthorized || ct != "application/problem+json" {
 		t.Errorf("sin token = %d %s", e, ct)
 	}
 	idp := kc.Nuevo(t, "https://auth."+dominio+"/realms/sisventas", c)
-	if e, ct := pedir(idp.Token(t, kc.VendA)); e != http.StatusNotFound || ct != "application/problem+json" {
-		t.Errorf("con token = %d %s, se esperaba el 404 del servicio", e, ct)
+	vendedor, almacenero := idp.Token(t, kc.VendA), idp.Token(t, kc.AlmacenB)
+	for _, p := range []struct {
+		nombre, token, ruta string
+		estado              int
+	}{
+		{"ruta inexistente", vendedor, "no-existe", http.StatusNotFound},
+		{"vendedor sin inventario:movimientos", vendedor, "movimientos", http.StatusForbidden},
+		{"almacenero con el cuerpo vacío", almacenero, "movimientos", http.StatusUnprocessableEntity},
+	} {
+		if e, ct := pedir(p.token, p.ruta); e != p.estado || ct != "application/problem+json" {
+			t.Errorf("%s = %d %s, se esperaba %d del servicio", p.nombre, e, ct, p.estado)
+		}
 	}
 }
 

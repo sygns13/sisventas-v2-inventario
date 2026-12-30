@@ -4,7 +4,7 @@ Guía para Claude Code en este repo. Spec: [`../../.specs/07-inventario/`](../..
 
 ## Qué es
 
-Servicio Go `inventario` de la v2: REST bajo `/api/inventario` detrás de Traefik, PostgreSQL propio (database `inventario`, RLS por tenant), eventos por outbox → NATS (stream `INVENTARIO`). Dueño de existencias, lotes, reservas, kardex, transferencias y el estado del inventario por empresa. Hecho (T2): esquema, réplicas de Catálogo y Organización, job de particiones y contratos. Comandos REST desde T3; saga de venta en T4; gRPC y GraphQL en T8. Hasta entonces, toda ruta REST es 404 tras autenticar.
+Servicio Go `inventario` de la v2: REST bajo `/api/inventario` detrás de Traefik, PostgreSQL propio (database `inventario`, RLS por tenant), eventos por outbox → NATS (stream `INVENTARIO`). Dueño de existencias, lotes, reservas, kardex, transferencias y el estado del inventario por empresa. Hecho (T2): esquema, réplicas de Catálogo y Organización, job de particiones y contratos. Hecho (T3): movimientos libres, ajustes por conteo y lotes por REST. Saga de venta en T4; compras en T5; transferencias en T6; cierre del conteo inicial en T7; gRPC y GraphQL en T8.
 
 ## Comandos
 
@@ -18,13 +18,14 @@ Requisitos: Go 1.26, Docker, `task`; repos hermanos `../libs-go` (go.mod: `repla
 - `task contratos:sync` — copia de `../contratos` los eventos que se consumen y los proto de Catálogo y Organización, con manifiesto SHA-256; luego `task proto:gen` (stubs). `task contratos:verificar`.
 - `task up` — construye la imagen y levanta el servicio; con todo lo que necesita, `task up:inventario` en `../plataforma`. Logs: `task logs`.
 - `task replicas -- -tenant <uuid>` — pide los *snapshots* de esas empresas a Organización y Catálogo; las réplicas se llenan por eventos. Repetirlo es seguro.
-- `task e2e` — contra el stack: 401 en el borde, 404 del servicio, y réplicas de una empresa **borradas y recargadas** desde los *snapshots*, iguales al origen. Requiere `task up:inventario`, los usuarios sintéticos (`task k6 -- semilla.js` en `../identidad`) y una empresa en Organización (`SV_E2E_TENANT`; por defecto, la última).
+- `task e2e` — contra el stack: 401 en el borde; 404, 403 y 422 del servicio, y réplicas de una empresa **borradas y recargadas** desde los *snapshots*, iguales al origen. Requiere `task up:inventario`, los usuarios sintéticos (`task k6 -- semilla.js` en `../identidad`) y una empresa en Organización (`SV_E2E_TENANT`; por defecto, la última).
 - `gitleaks detect` — escaneo de secretos.
 
 ## Arquitectura (hexagonal, 01-plataforma design §6)
 
 - `cmd/inventario/main.go`: wiring. Config `SV_*` (`config.Load`) y `SV_IDP_*` (`auth.Config`), `obs.Setup`, verificador JWT (`auth.NewVerifier`; `auth.Check` en `/health/ready`), `datos.Migrate` (rol `_owner`; primero las de plataforma de libs-go), pools `_app` (RLS) y `_relay` (outbox), **dos** conexiones NATS (relay y consumidores, R86), `httpx`, `eventos.RunRelay`, consumidores y job de particiones. Subcomandos: `salud` (healthcheck; distroless, sin shell) y `replicas` (`replicas.go`; solo él usa `SV_CATALOGO_GRPC`, `SV_ORGANIZACION_GRPC` y la cuenta `svc-inventario`).
-- `internal/dominio` y `internal/aplicacion` (reglas puras; casos de uso y puertos): los crea T3.
+- `internal/dominio`: reglas puras (decimales de 6 posiciones, costo promedio, motivos, reparto de lotes: orden → FEFO sin vencidos). `internal/aplicacion`: casos de uso y puertos. Un comando bloquea primero las existencias (por producto) y luego los lotes (por producto e id), en ese orden siempre (INV-NF3); acumula los cambios en una `hoja` y escribe kardex, existencias, lotes y outbox en una tx. Máximo 1500 movimientos por documento (1 MB de NATS).
+- `internal/adaptadores/pg`: repositorio sobre sqlc. `EnTx` repite la tx completa ante `40001`/`40P01`: la función que recibe no puede tener efectos fuera de la tx.
 - `internal/adaptadores/nats/replicas.go`: consumidores `inventario-catalogo` e `inventario-organizacion` (inbox + efecto en una tx; DLQ `sv.dlq.<durable>`). Solo aplica una versión mayor (R82); un dato fuera de contrato es `eventos.Permanente`. `estado_tenant`: módulo apagado → `APAGADO`; empresa nueva o reactivación → `INICIALIZANDO`; un *snapshot* con el módulo ya encendido no toca nada (R593).
 - `internal/particiones`: crea las particiones del kardex por adelantado (`SV_JOB_PARTICIONES_INTERVALO` 24h, `SV_JOB_PARTICIONES_MESES` 3) con la función `crear_particion_movimientos`, porque `_app` no tiene DDL.
 - `internal/adaptadores/remotos`: gRPC a Catálogo y Organización. `internal/permisos`: `politica.yaml` rol → permisos. `internal/contratos`: qué se copia de `../contratos`.

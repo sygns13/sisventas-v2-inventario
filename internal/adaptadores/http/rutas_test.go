@@ -55,6 +55,11 @@ func (f *falso) DesactivarLote(context.Context, uuid.UUID) error {
 	return nil
 }
 
+func (f *falso) CerrarConteoInicial(context.Context, string, uuid.UUID, bool) (aplicacion.EstadoConteo, error) {
+	f.llamadas++
+	return aplicacion.EstadoConteo{}, nil
+}
+
 func servidor(t *testing.T) (http.Handler, *authkit.IdP, *falso) {
 	t.Helper()
 	idp := authkit.NuevoIdP(t)
@@ -72,13 +77,16 @@ func servidor(t *testing.T) (http.Handler, *authkit.IdP, *falso) {
 	})), idp, f
 }
 
-const idLote = "/lotes/01938f00-0000-7000-8000-0000000e0001"
+const (
+	idLote = "/lotes/01938f00-0000-7000-8000-0000000e0001"
+	cierre = "/conteo-inicial/01938f00-0000-7000-8000-0000000a0001/cerrar"
+)
 
 // Cada comando pasa el kit de seguridad: sin inventario:movimientos, 403.
 func TestRutas_Seguridad(t *testing.T) {
 	for _, c := range []struct{ metodo, ruta string }{
 		{http.MethodPost, "/movimientos"}, {http.MethodPost, "/ajustes"}, {http.MethodPost, "/transferencias"}, {http.MethodPut, "/lotes/orden"},
-		{http.MethodPut, idLote}, {http.MethodPost, idLote + "/desactivar"},
+		{http.MethodPut, idLote}, {http.MethodPost, idLote + "/desactivar"}, {http.MethodPost, cierre},
 	} {
 		t.Run(c.metodo+c.ruta, func(t *testing.T) {
 			t.Parallel()
@@ -101,7 +109,10 @@ func TestRutas_Formato(t *testing.T) {
 		campos                                string // con error, ordenados
 	}{
 		{"ruta inexistente", "POST", "/no-existe", "", "", 404, ""},
-		{"cierre del conteo inicial: T7", "POST", "/conteo-inicial/x/cerrar", "", "", 404, ""},
+		{"cierre con un id que no es UUID", "POST", "/conteo-inicial/x/cerrar", "", "", 404, ""},
+		{"cierre con el cuerpo roto", "POST", cierre, "{", "", 400, ""},
+		{"cierre con otro campo", "POST", cierre, `{"forzar":true}`, "", 422, "forzar"},
+		{"cierre con otro tipo", "POST", cierre, `{"aceptarAvisos":"si"}`, "", 422, "aceptarAvisos"},
 		{"método", "GET", "/movimientos", "", "", 405, ""},
 		{"cuerpo roto", "POST", "/movimientos", "{", "", 400, ""},
 		{"dos objetos", "POST", "/ajustes", "{}{}", "", 400, ""},

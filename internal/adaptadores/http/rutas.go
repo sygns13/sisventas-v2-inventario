@@ -30,8 +30,7 @@ type Opciones struct {
 
 // Rutas registra las rutas del servicio en r (httpx.NewServer). Todo lo que
 // cuelga de Prefijo exige JWT válido y empresa activa, incluso las rutas
-// inexistentes (404) y los métodos no admitidos (405). El cierre del conteo
-// inicial llega en T7.
+// inexistentes (404) y los métodos no admitidos (405).
 func Rutas(opt Opciones) func(r chi.Router) {
 	switch {
 	case opt.Autenticacion == nil:
@@ -59,6 +58,7 @@ func Rutas(opt Opciones) func(r chi.Router) {
 				r.Put("/lotes/orden", h.ordenarLotes)
 				r.Put("/lotes/{id}", h.modificarLote)
 				r.Post("/lotes/{id}/desactivar", h.desactivarLote)
+				r.Post("/conteo-inicial/{id}/cerrar", h.cerrarConteoInicial)
 			})
 		})
 	}

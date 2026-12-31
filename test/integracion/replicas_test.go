@@ -18,6 +18,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/sygns13/sisventas-v2-libs-go/eventos"
+	"github.com/sygns13/sisventas-v2-libs-go/tenant"
 	"github.com/sygns13/sisventas-v2-libs-go/testkit"
 
 	natsapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/nats"
@@ -74,7 +75,8 @@ func (e entorno) aplicar(t *testing.T, tid uuid.UUID, tipo string, d any) error 
 	if s, _ := eventos.SubjectNATS(tipo); len(s) > 16 && s[:16] == "sv.organizacion." {
 		h = natsapi.Organizacion
 	}
-	return e.enTenant(t.Context(), tid, func(tx pgx.Tx) error { return h(t.Context(), tx, ev) })
+	ctx := tenant.With(t.Context(), tid) // como eventos.Consume
+	return e.enTenant(ctx, tid, func(tx pgx.Tx) error { return h(ctx, tx, ev) })
 }
 
 func (e entorno) texto(t *testing.T, tid uuid.UUID, consulta string) string {

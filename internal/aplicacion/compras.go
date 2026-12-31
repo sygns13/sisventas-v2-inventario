@@ -39,6 +39,16 @@ func (c Compra) referencia() *dominio.Referencia {
 	return &dominio.Referencia{Tipo: dominio.ReferenciaCompra, ID: c.ID.String(), RecepcionID: &c.RecepcionID}
 }
 
+// stock que cambia su ingreso, o su reversión.
+func (c Compra) stock() StockOmitido {
+	o := StockOmitido{ReferenciaID: c.ID, EstablecimientoID: c.EstablecimientoID}
+	for _, l := range c.Lineas {
+		o.Productos = append(o.Productos, l.ProductoID)
+	}
+	o.Productos = unicos(o.Productos)
+	return o
+}
+
 // IngresarCompra atiende IngresoMercaderiaRegistrado: suma las existencias,
 // crea o reactiva los lotes y actualiza el costo promedio y el de reposición.
 // Se aplica aunque el establecimiento esté inactivo: la mercadería ya entró.
@@ -46,7 +56,7 @@ func (s *Servicio) IngresarCompra(ctx context.Context, tx Tx, ev EventoRecibido,
 	if len(c.Lineas) > maxMovimientos { // no cabría en un evento
 		return dominio.Validacion("lineas", fmt.Sprintf("La compra tiene más de %d líneas.", maxMovimientos))
 	}
-	if ok, err := s.seControla(ctx, tx, ev); !ok {
+	if ok, err := s.seControla(ctx, tx, ev, c.stock()); !ok {
 		return err
 	}
 	docs, err := s.recepcion(ctx, tx, c)
@@ -235,7 +245,7 @@ func costosReposicion(c Compra) []CostoReposicion {
 // publica ReversionIngresoRechazada: Compras espera una respuesta. El costo de
 // reposición no vuelve atrás.
 func (s *Servicio) RevertirCompra(ctx context.Context, tx Tx, ev EventoRecibido, c Compra) error {
-	if ok, err := s.seControla(ctx, tx, ev); !ok {
+	if ok, err := s.seControla(ctx, tx, ev, c.stock()); !ok {
 		return err
 	}
 	docs, err := s.recepcion(ctx, tx, c)

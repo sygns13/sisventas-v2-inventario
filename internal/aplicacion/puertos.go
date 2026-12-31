@@ -31,7 +31,12 @@ type Repositorio interface {
 // Tx: lo que los casos de uso hacen dentro de una transacción. Los métodos
 // …ParaActualizar bloquean las filas hasta el fin de la transacción.
 type Tx interface {
+	// EstadoInventario del tenant. INICIALIZANDO lo devuelve con la fila
+	// bloqueada en modo compartido: no cambia hasta el fin de la transacción. Va
+	// antes que cualquier otro bloqueo.
 	EstadoInventario(ctx context.Context) (EstadoInventario, error)
+	// EstadoInventarioParaActualizar espera a quienes lo comparten.
+	EstadoInventarioParaActualizar(ctx context.Context) (EstadoInventario, error)
 	// EstablecimientoActivo: existe es false si no está en la réplica.
 	EstablecimientoActivo(ctx context.Context, id uuid.UUID) (activo, existe bool, err error)
 	// Productos con sus unidades; los que no existen faltan en el mapa.
@@ -99,8 +104,23 @@ type Tx interface {
 	GuiaParaActualizar(ctx context.Context, transferencia uuid.UUID) (dominio.Guia, error)
 	GuardarGuia(ctx context.Context, transferencia uuid.UUID, g dominio.Guia) error
 
-	// OmitirEvento lo registra para la auditoría (H-INV-09).
-	OmitirEvento(ctx context.Context, e EventoRecibido) error
+	// OmitirEvento lo registra para la auditoría y los avisos del conteo inicial
+	// (H-INV-09).
+	OmitirEvento(ctx context.Context, e EventoRecibido, s StockOmitido) error
+	// StockDeVenta: lo que movió una venta, descontada u omitida; sin productos
+	// si no movió nada.
+	StockDeVenta(ctx context.Context, venta uuid.UUID) (StockOmitido, error)
+
+	// GuardarLineasConteo del conteo inicial en curso; contar otra vez actualiza
+	// la hora.
+	GuardarLineasConteo(ctx context.Context, establecimiento uuid.UUID, ls []Contado, en time.Time) error
+	// CerrarConteoInicial del establecimiento; nuevo es false si ya estaba cerrado.
+	CerrarConteoInicial(ctx context.Context, establecimiento uuid.UUID, actor string) (nuevo bool, err error)
+	EstablecimientosActivosConteo(ctx context.Context) ([]EstablecimientoConteo, error)
+	// AvisosConteoInicial de esos establecimientos: los primeros maximo y cuántos hay.
+	AvisosConteoInicial(ctx context.Context, establecimientos []uuid.UUID, maximo int32) (avisos []AvisoConteo, total int, err error)
+	// ActivarInventario pasa de INICIALIZANDO a ACTIVO y publica el estado.
+	ActivarInventario(ctx context.Context) error
 
 	// Publicar encola los eventos en el outbox, en orden (ADR-015).
 	Publicar(ctx context.Context, evs ...Evento) error
@@ -130,6 +150,13 @@ type EventoRecibido struct {
 	ID      uuid.UUID
 	Tipo    string
 	Version int64 // la de su agregado
+}
+
+// StockOmitido: el stock que un evento omitido habría cambiado. ReferenciaID es
+// la venta o la compra; sin productos, el evento no movía stock.
+type StockOmitido struct {
+	ReferenciaID, EstablecimientoID uuid.UUID
+	Productos                       []uuid.UUID
 }
 
 // Evento para el outbox: Data es el estado completo del agregado.

@@ -63,20 +63,21 @@ func (v Venta) coincide(r dominio.Reserva) bool {
 }
 
 // seControla: solo con el inventario ACTIVO se atienden ventas y compras. En otro
-// estado el evento queda registrado como omitido (H-INV-09, R611).
-func (s *Servicio) seControla(ctx context.Context, tx Tx, ev EventoRecibido) (bool, error) {
+// estado el evento queda registrado como omitido, con el stock que habría
+// cambiado (H-INV-09, R611, R616).
+func (s *Servicio) seControla(ctx context.Context, tx Tx, ev EventoRecibido, o StockOmitido) (bool, error) {
 	estado, err := tx.EstadoInventario(ctx)
 	if err != nil || estado == Activo {
 		return err == nil, err
 	}
-	return false, tx.OmitirEvento(ctx, ev)
+	return false, tx.OmitirEvento(ctx, ev, o)
 }
 
 // ReservarVenta atiende VentaPorConfirmar: reserva todas las líneas o ninguna.
 // Repetido con la reserva vigente la vuelve a publicar; si venció (R607) o la
 // venta cambió de líneas (R617), la reemplaza por otra.
 func (s *Servicio) ReservarVenta(ctx context.Context, tx Tx, ev EventoRecibido, v Venta) error {
-	if ok, err := s.seControla(ctx, tx, ev); !ok {
+	if ok, err := s.seControla(ctx, tx, ev, StockOmitido{ReferenciaID: v.ID}); !ok {
 		return err
 	}
 	r, err := tx.UltimaReserva(ctx, v.ID)
@@ -165,7 +166,7 @@ func (s *Servicio) ReservarVenta(ctx context.Context, tx Tx, ev EventoRecibido, 
 // lo confirmado: la suelta y descuenta igual, contando con lo que retenía
 // (R618).
 func (s *Servicio) ConfirmarVenta(ctx context.Context, tx Tx, ev EventoRecibido, v Venta) (descuadre bool, err error) {
-	if ok, err := s.seControla(ctx, tx, ev); !ok {
+	if ok, err := s.seControla(ctx, tx, ev, StockOmitido{ReferenciaID: v.ID, EstablecimientoID: v.EstablecimientoID, Productos: unicos(v.productos())}); !ok {
 		return false, err
 	}
 	r, err := tx.UltimaReserva(ctx, v.ID)
@@ -279,8 +280,16 @@ func (s *Servicio) descontar(ctx context.Context, tx Tx, doc dominio.Documento, 
 // mismos lotes y a su costo, según el kardex (R609, R610). Si aún estaba
 // reservada, libera la reserva; si nunca se descontó, solo lo registra (R612).
 func (s *Servicio) AnularVenta(ctx context.Context, tx Tx, ev EventoRecibido, venta uuid.UUID) error {
-	if ok, err := s.seControla(ctx, tx, ev); !ok {
+	estado, err := tx.EstadoInventario(ctx)
+	if err != nil {
 		return err
+	}
+	if estado != Activo { // el evento no dice qué vuelve al estante
+		o, err := tx.StockDeVenta(ctx, venta)
+		if err != nil {
+			return err
+		}
+		return tx.OmitirEvento(ctx, ev, o)
 	}
 	r, err := tx.UltimaReserva(ctx, venta)
 	if err != nil {
@@ -294,7 +303,7 @@ func (s *Servicio) AnularVenta(ctx context.Context, tx Tx, ev EventoRecibido, ve
 	case r != nil && r.Motivo == dominio.Anulada:
 		return nil
 	}
-	if err := tx.OmitirEvento(ctx, ev); err != nil {
+	if err := tx.OmitirEvento(ctx, ev, StockOmitido{ReferenciaID: venta}); err != nil {
 		return err
 	}
 	ahora, err := tx.Ahora(ctx)
@@ -321,7 +330,7 @@ func (s *Servicio) reingresar(ctx context.Context, tx Tx, ev EventoRecibido, ven
 		return err
 	}
 	if len(ms) == 0 { // todo fue faltante: no hay nada que devolver
-		return tx.OmitirEvento(ctx, ev)
+		return tx.OmitirEvento(ctx, ev, StockOmitido{ReferenciaID: venta})
 	}
 	doc, err := s.nuevoDocumento(dominio.DocReversion, "", salida.EstablecimientoID, "", nil)
 	if err != nil {

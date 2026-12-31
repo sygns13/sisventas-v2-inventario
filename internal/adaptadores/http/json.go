@@ -16,6 +16,7 @@ import (
 
 	"github.com/sygns13/sisventas-v2-libs-go/problem"
 
+	"github.com/sygns13/sisventas-v2-inventario/internal/aplicacion"
 	"github.com/sygns13/sisventas-v2-inventario/internal/dominio"
 )
 
@@ -135,6 +136,7 @@ func escribirError(w http.ResponseWriter, r *http.Request, err error) {
 	var val *dominio.ErrValidacion
 	var pet errPeticion
 	var prob *problem.Problem
+	var avisos *aplicacion.ErrAvisos
 	switch {
 	case errors.As(err, &val):
 		p := problem.New(http.StatusUnprocessableEntity, "Revise los campos marcados.").With("errors", val.Campos)
@@ -146,6 +148,10 @@ func escribirError(w http.ResponseWriter, r *http.Request, err error) {
 		problem.Write(w, r, problem.NotFound("Recurso no encontrado."))
 	case errors.Is(err, dominio.ErrModuloApagado):
 		problem.Write(w, r, problem.Conflict("El módulo Inventario está desactivado en esta empresa."))
+	case errors.Is(err, dominio.ErrSinConteoInicial):
+		problem.Write(w, r, problem.Conflict("El inventario no está en conteo inicial."))
+	case errors.As(err, &avisos):
+		problem.Write(w, r, problemaAvisos(avisos))
 	case errors.Is(err, dominio.ErrVersion):
 		problem.Write(w, r, problem.New(http.StatusPreconditionFailed,
 			"El recurso cambió desde que lo leyó (If-Match): vuelva a cargarlo."))

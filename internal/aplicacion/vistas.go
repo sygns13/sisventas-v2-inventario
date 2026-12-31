@@ -21,6 +21,7 @@ const (
 	TipoDescuadre               = "pe.sisventas.inventario.DescuadreInventario.v1"
 	TipoReversionRechazada      = "pe.sisventas.inventario.ReversionIngresoRechazada.v1"
 	TipoTransferenciaRegistrada = "pe.sisventas.inventario.TransferenciaRegistrada.v1"
+	TipoEstadoActualizado       = "pe.sisventas.inventario.EstadoInventarioActualizado.v1"
 )
 
 // DocumentoVista = DocumentoMovimiento de _tipos/inventario.

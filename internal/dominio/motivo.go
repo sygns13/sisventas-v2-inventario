@@ -24,6 +24,9 @@ const (
 const (
 	// MotivoVencimiento: el único con el que sale un lote vencido (INV-R4).
 	MotivoVencimiento = "VENCIMIENTO"
+	// MotivoStockInicial: carga inicial; donde no había nada, vale como conteo
+	// inicial (H-INV-09).
+	MotivoStockInicial = "STOCK_INICIAL"
 	// MotivoOtro exige el texto libre.
 	MotivoOtro = "OTRO"
 
@@ -33,7 +36,7 @@ const (
 // motivos: catálogo por tipo de documento (R597; enum del OpenAPI).
 var motivos = map[TipoDocumento][]string{
 	Retiro:       {"MERMA", MotivoVencimiento, "CONSUMO_INTERNO", "DONACION", "PERDIDA", MotivoOtro},
-	IngresoLibre: {"STOCK_INICIAL", "DEVOLUCION", "BONIFICACION", MotivoOtro},
+	IngresoLibre: {MotivoStockInicial, "DEVOLUCION", "BONIFICACION", MotivoOtro},
 	Ajuste:       {"CONTEO", "CORRECCION", MotivoOtro},
 }
 

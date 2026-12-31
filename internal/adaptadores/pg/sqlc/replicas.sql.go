@@ -71,7 +71,7 @@ func (q *Queries) GuardarFacturacion(ctx context.Context, arg GuardarFacturacion
 	return err
 }
 
-const guardarModulo = `-- name: GuardarModulo :exec
+const guardarModulo = `-- name: GuardarModulo :execrows
 INSERT INTO estado_tenant AS e (tenant_id, modulo_on, estado, modulo_version)
 VALUES ($1, $2, CASE WHEN $2 THEN 'INICIALIZANDO' ELSE 'APAGADO' END, $3)
 ON CONFLICT (tenant_id) DO UPDATE
@@ -96,15 +96,18 @@ type GuardarModuloParams struct {
 // Un tenant nuevo con el módulo encendido empieza INICIALIZANDO; también al reactivarlo (H-INV-09).
 // Un snapshot no dice si hubo una reactivación: si el módulo sigue encendido no toca nada, ni la versión, para que
 // los eventos pendientes de apagado y encendido se apliquen igual.
-func (q *Queries) GuardarModulo(ctx context.Context, arg GuardarModuloParams) error {
-	_, err := q.db.Exec(ctx, guardarModulo,
+func (q *Queries) GuardarModulo(ctx context.Context, arg GuardarModuloParams) (int64, error) {
+	result, err := q.db.Exec(ctx, guardarModulo,
 		arg.TenantID,
 		arg.ModuloOn,
 		arg.ModuloVersion,
 		arg.RequiereAjuste,
 		arg.EsSnapshot,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const guardarProductos = `-- name: GuardarProductos :many

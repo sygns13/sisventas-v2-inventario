@@ -216,21 +216,6 @@ func (q *Queries) MovimientosDeDocumento(ctx context.Context, arg MovimientosDeD
 	return items, nil
 }
 
-const omitirEvento = `-- name: OmitirEvento :exec
-INSERT INTO eventos_omitidos (event_id, tenant_id, tipo) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
-`
-
-type OmitirEventoParams struct {
-	EventID  uuid.UUID
-	TenantID uuid.UUID
-	Tipo     string
-}
-
-func (q *Queries) OmitirEvento(ctx context.Context, arg OmitirEventoParams) error {
-	_, err := q.db.Exec(ctx, omitirEvento, arg.EventID, arg.TenantID, arg.Tipo)
-	return err
-}
-
 const reservaVencidaParaActualizar = `-- name: ReservaVencidaParaActualizar :one
 SELECT id, tenant_id, venta_id, estado, expira_en, creado_en, motivo_liberacion FROM reservas WHERE id = $1 AND estado = 'VIGENTE' AND expira_en <= $2 FOR UPDATE SKIP LOCKED
 `

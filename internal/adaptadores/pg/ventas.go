@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/pg/sqlc"
-	"github.com/sygns13/sisventas-v2-inventario/internal/aplicacion"
 	"github.com/sygns13/sisventas-v2-inventario/internal/dominio"
 )
 
@@ -127,10 +126,6 @@ func origen(unidad pgtype.UUID, cantidad, factor pgtype.Numeric) (*dominio.Orige
 		return nil, err
 	}
 	return &dominio.Origen{UnidadID: *id, Cantidad: ns[0], Factor: ns[1]}, nil
-}
-
-func (t *txPG) OmitirEvento(ctx context.Context, e aplicacion.EventoRecibido) error {
-	return t.q.OmitirEvento(ctx, sqlc.OmitirEventoParams{EventID: e.ID, TenantID: t.tenant, Tipo: e.Tipo})
 }
 
 // ReservaVencida de una empresa.

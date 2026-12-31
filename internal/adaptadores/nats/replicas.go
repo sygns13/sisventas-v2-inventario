@@ -16,7 +16,9 @@ import (
 
 	"github.com/sygns13/sisventas-v2-libs-go/eventos"
 
+	"github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/pg"
 	"github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/pg/sqlc"
+	"github.com/sygns13/sisventas-v2-inventario/internal/aplicacion"
 )
 
 const (
@@ -238,12 +240,44 @@ func guardarModulo(ctx context.Context, tx pgx.Tx, e eventos.Event, m *modulos, 
 		return eventos.Permanente(fmt.Errorf("%s sin modulos.inventario, modulos.facturacionElectronica o modulos.version", e.Type))
 	}
 	q := sqlc.New(tx)
-	if err := q.GuardarModulo(ctx, sqlc.GuardarModuloParams{
-		TenantID: e.TenantID, ModuloOn: *m.Inventario, ModuloVersion: m.Version, RequiereAjuste: requiereAjuste, EsSnapshot: snapshot,
-	}); err != nil {
+	antes, err := q.EstadoInventarioParaActualizar(ctx) // espera a quien esté contando o cerrando
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
+	n, err := q.GuardarModulo(ctx, sqlc.GuardarModuloParams{
+		TenantID: e.TenantID, ModuloOn: *m.Inventario, ModuloVersion: m.Version, RequiereAjuste: requiereAjuste, EsSnapshot: snapshot,
+	})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err := cambioEstado(ctx, tx, e.TenantID, antes.Version, requiereAjuste); err != nil {
+			return err
+		}
+	}
 	return q.GuardarFacturacion(ctx, sqlc.GuardarFacturacionParams{FacturacionOn: pgtype.Bool{Bool: *m.Facturacion, Valid: true}, ModuloVersion: m.Version})
+}
+
+// cambioEstado, con el módulo ya guardado: si el estado cambió lo publica, y
+// cada reactivación empieza el conteo de cero (H-INV-09).
+func cambioEstado(ctx context.Context, tx pgx.Tx, tenant uuid.UUID, version int32, requiereAjuste bool) error {
+	q := sqlc.New(tx)
+	ahora, err := q.EstadoInventarioParaActualizar(ctx)
+	if err != nil {
+		return err
+	}
+	cambio, estado := ahora.Version != version, aplicacion.EstadoInventario(ahora.Estado)
+	if estado == aplicacion.Inicializando && (cambio || requiereAjuste) {
+		if err := q.BorrarConteoInicial(ctx); err != nil {
+			return err
+		}
+	}
+	if !cambio {
+		return nil
+	}
+	return pg.EnTxDeEvento(ctx, tx, tenant, func(tx aplicacion.Tx) error {
+		return tx.Publicar(ctx, aplicacion.EventoEstado(tenant, estado, int(ahora.Version)))
+	})
 }
 
 // ConsumirCatalogo mantiene las réplicas de Catálogo hasta que ctx termine.

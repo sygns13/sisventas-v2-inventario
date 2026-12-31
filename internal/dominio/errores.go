@@ -16,6 +16,8 @@ var (
 	ErrVersion = errors.New("la versión cambió")
 	// ErrModuloApagado: el tenant tiene el módulo Inventario apagado (H-INV-09).
 	ErrModuloApagado = errors.New("módulo desactivado")
+	// ErrSinConteoInicial: el inventario no está INICIALIZANDO.
+	ErrSinConteoInicial = errors.New("sin conteo inicial en curso")
 )
 
 // Errores acumula mensajes por campo (nombres del contrato REST, camelCase).

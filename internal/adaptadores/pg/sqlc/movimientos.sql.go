@@ -184,26 +184,28 @@ func (q *Queries) GuardarLotes(ctx context.Context, lotes []byte) (int64, error)
 }
 
 const insertarDocumento = `-- name: InsertarDocumento :exec
-INSERT INTO documentos_movimiento (id, tenant_id, tipo, establecimiento_id, motivo_codigo, motivo, referencia_tipo, referencia_id,
-       referencia_numero, recepcion_id, es_conteo_inicial, creado_por, creado_en)
+INSERT INTO documentos_movimiento (id, tenant_id, tipo, establecimiento_id, establecimiento_destino_id, guia, motivo_codigo, motivo,
+       referencia_tipo, referencia_id, referencia_numero, recepcion_id, es_conteo_inicial, creado_por, creado_en)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-       $9, $10, $11, $12, $13)
+       $9, $10, $11, $12, $13, $14, $15)
 `
 
 type InsertarDocumentoParams struct {
-	ID                uuid.UUID
-	TenantID          uuid.UUID
-	Tipo              string
-	EstablecimientoID uuid.UUID
-	MotivoCodigo      pgtype.Text
-	Motivo            pgtype.Text
-	ReferenciaTipo    pgtype.Text
-	ReferenciaID      pgtype.Text
-	ReferenciaNumero  pgtype.Text
-	RecepcionID       pgtype.UUID
-	EsConteoInicial   bool
-	CreadoPor         pgtype.Text
-	CreadoEn          time.Time
+	ID                       uuid.UUID
+	TenantID                 uuid.UUID
+	Tipo                     string
+	EstablecimientoID        uuid.UUID
+	EstablecimientoDestinoID pgtype.UUID
+	Guia                     []byte
+	MotivoCodigo             pgtype.Text
+	Motivo                   pgtype.Text
+	ReferenciaTipo           pgtype.Text
+	ReferenciaID             pgtype.Text
+	ReferenciaNumero         pgtype.Text
+	RecepcionID              pgtype.UUID
+	EsConteoInicial          bool
+	CreadoPor                pgtype.Text
+	CreadoEn                 time.Time
 }
 
 func (q *Queries) InsertarDocumento(ctx context.Context, arg InsertarDocumentoParams) error {
@@ -212,6 +214,8 @@ func (q *Queries) InsertarDocumento(ctx context.Context, arg InsertarDocumentoPa
 		arg.TenantID,
 		arg.Tipo,
 		arg.EstablecimientoID,
+		arg.EstablecimientoDestinoID,
+		arg.Guia,
 		arg.MotivoCodigo,
 		arg.Motivo,
 		arg.ReferenciaTipo,
@@ -428,11 +432,13 @@ func (q *Queries) MayorOrden(ctx context.Context, arg MayorOrdenParams) ([]Mayor
 }
 
 const productos = `-- name: Productos :many
-SELECT id, controla_lotes, stock_minimo FROM r_productos WHERE id = ANY($1::uuid[])
+SELECT id, codigo, nombre, controla_lotes, stock_minimo FROM r_productos WHERE id = ANY($1::uuid[])
 `
 
 type ProductosRow struct {
 	ID            uuid.UUID
+	Codigo        string
+	Nombre        string
 	ControlaLotes bool
 	StockMinimo   pgtype.Numeric
 }
@@ -446,7 +452,13 @@ func (q *Queries) Productos(ctx context.Context, ids []uuid.UUID) ([]ProductosRo
 	items := []ProductosRow{}
 	for rows.Next() {
 		var i ProductosRow
-		if err := rows.Scan(&i.ID, &i.ControlaLotes, &i.StockMinimo); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Codigo,
+			&i.Nombre,
+			&i.ControlaLotes,
+			&i.StockMinimo,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -458,13 +470,14 @@ func (q *Queries) Productos(ctx context.Context, ids []uuid.UUID) ([]ProductosRo
 }
 
 const unidadesDeProductos = `-- name: UnidadesDeProductos :many
-SELECT id, producto_id, abreviatura, factor, es_base FROM r_producto_unidades WHERE producto_id = ANY($1::uuid[]) ORDER BY factor, id
+SELECT id, producto_id, abreviatura, codigo_sunat, factor, es_base FROM r_producto_unidades WHERE producto_id = ANY($1::uuid[]) ORDER BY factor, id
 `
 
 type UnidadesDeProductosRow struct {
 	ID          uuid.UUID
 	ProductoID  uuid.UUID
 	Abreviatura string
+	CodigoSunat string
 	Factor      pgtype.Numeric
 	EsBase      bool
 }
@@ -482,6 +495,7 @@ func (q *Queries) UnidadesDeProductos(ctx context.Context, productos []uuid.UUID
 			&i.ID,
 			&i.ProductoID,
 			&i.Abreviatura,
+			&i.CodigoSunat,
 			&i.Factor,
 			&i.EsBase,
 		); err != nil {

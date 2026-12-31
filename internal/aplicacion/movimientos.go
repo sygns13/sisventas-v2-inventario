@@ -111,10 +111,7 @@ func validarMovimiento(d DatosMovimiento) (motivo *string, lineas []lineaMov, er
 		return nil, nil, errs.Err()
 	}
 	for i, l := range d.Lineas {
-		m := lineaMov{LineaMovimiento: l}
-		if m.cantidad, err = dominio.ParseDecimal(l.Cantidad); err != nil || m.cantidad == 0 {
-			errs.Agregar(campoLinea(i, "cantidad"), "Debe ser un número mayor que 0, con hasta 12 enteros y 6 decimales.")
-		}
+		m := leerLinea(errs, i, l)
 		if d.Tipo == dominio.Retiro {
 			if l.LoteNuevo != nil {
 				errs.Agregar(campoLinea(i, "loteNuevo"), "Solo en un ingreso.")
@@ -141,6 +138,15 @@ func validarMovimiento(d DatosMovimiento) (motivo *string, lineas []lineaMov, er
 		lineas = append(lineas, m)
 	}
 	return motivo, lineas, errs.Err()
+}
+
+// leerLinea interpreta la cantidad.
+func leerLinea(errs dominio.Errores, i int, l LineaMovimiento) lineaMov {
+	c, err := dominio.ParseDecimal(l.Cantidad)
+	if err != nil || c == 0 {
+		errs.Agregar(campoLinea(i, "cantidad"), "Debe ser un número mayor que 0, con hasta 12 enteros y 6 decimales.")
+	}
+	return lineaMov{LineaMovimiento: l, cantidad: c}
 }
 
 // resolver ubica el producto y la unidad de la línea, convierte a unidad base
@@ -182,51 +188,59 @@ func (h *hoja) resolver(i int, l *lineaMov) {
 	}
 }
 
-// retirar valida contra el disponible (L3, INV-R6) y aplica las salidas. Cada
-// línea ve lo que dejaron las anteriores.
+// retirar aplica las salidas de las líneas, en orden.
 func (h *hoja) retirar(ls []lineaMov) error {
 	for i, l := range ls {
-		p := h.productos[l.ProductoID]
-		disponible := h.existencias[p.ID].Disponible()
-		partes := []dominio.Parte{{Cantidad: l.base}}
-		switch {
-		case l.LoteID != nil:
-			lote := h.lote(i, *l.LoteID, p.ID)
-			if lote == nil {
-				continue
-			}
-			if lote.Vencido(h.hoy) && h.doc.MotivoCodigo != dominio.MotivoVencimiento {
-				h.errs.Agregar(campoLinea(i, "loteId"), "El lote está vencido: solo se retira con el motivo VENCIMIENTO.")
-				continue
-			}
-			partes[0].Lote = lote
-			disponible = min(disponible, lote.Disponible())
-		case p.ControlaLotes:
-			var falta dominio.Decimal
-			partes, falta = dominio.Repartir(h.lotesDe(p.ID), l.base, h.hoy)
-			if falta > 0 {
-				disponible = min(disponible, l.base-falta)
-			}
+		if err := h.retirarLinea(i, l); err != nil {
+			return err
 		}
-		if l.base > disponible {
-			msg := fmt.Sprintf("Solo hay %s disponibles.", strings.TrimSpace(disponible.String()+" "+p.Base().Abreviatura))
-			if p.ControlaLotes && l.LoteID == nil {
-				msg = strings.TrimSuffix(msg, ".") + " en lotes sin vencer."
-			}
-			h.errs.Agregar(campoLinea(i, "disponible"), msg)
-			continue
+	}
+	return nil
+}
+
+// retirarLinea valida contra el disponible (L3, INV-R6) y aplica la salida. Cada
+// línea ve lo que dejaron las anteriores.
+func (h *hoja) retirarLinea(i int, l lineaMov) error {
+	p := h.productos[l.ProductoID]
+	disponible := h.existencias[p.ID].Disponible()
+	partes := []dominio.Parte{{Cantidad: l.base}}
+	switch {
+	case l.LoteID != nil:
+		lote := h.lote(i, *l.LoteID, p.ID)
+		if lote == nil {
+			return nil
 		}
-		for _, parte := range partes {
-			origen := l.origen
-			if len(partes) > 1 {
-				var err error
-				if origen, err = origen.Parcial(parte.Cantidad); err != nil {
-					return err
-				}
-			}
-			if err := h.mover(p.ID, parte.Lote, -parte.Cantidad, nil, false, &origen); err != nil {
+		if lote.Vencido(h.hoy) && h.doc.MotivoCodigo != dominio.MotivoVencimiento {
+			h.errs.Agregar(campoLinea(i, "loteId"), "El lote está vencido: solo se retira con el motivo VENCIMIENTO.")
+			return nil
+		}
+		partes[0].Lote = lote
+		disponible = min(disponible, lote.Disponible())
+	case p.ControlaLotes:
+		var falta dominio.Decimal
+		partes, falta = dominio.Repartir(h.lotesDe(p.ID), l.base, h.hoy)
+		if falta > 0 {
+			disponible = min(disponible, l.base-falta)
+		}
+	}
+	if l.base > disponible {
+		msg := fmt.Sprintf("Solo hay %s disponibles.", strings.TrimSpace(disponible.String()+" "+p.Base().Abreviatura))
+		if p.ControlaLotes && l.LoteID == nil {
+			msg = strings.TrimSuffix(msg, ".") + " en lotes sin vencer."
+		}
+		h.errs.Agregar(campoLinea(i, "disponible"), msg)
+		return nil
+	}
+	for _, parte := range partes {
+		origen := l.origen
+		if len(partes) > 1 {
+			var err error
+			if origen, err = origen.Parcial(parte.Cantidad); err != nil {
 				return err
 			}
+		}
+		if err := h.mover(p.ID, parte.Lote, -parte.Cantidad, nil, false, &origen); err != nil {
+			return err
 		}
 	}
 	return nil

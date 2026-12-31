@@ -53,5 +53,10 @@ ON CONFLICT (tenant_id) DO UPDATE
 WHERE e.modulo_version < EXCLUDED.modulo_version
   AND NOT (@es_snapshot::boolean AND e.modulo_on AND EXCLUDED.modulo_on);
 
+-- Después de GuardarModulo, que ya creó la fila.
+-- name: GuardarFacturacion :exec
+UPDATE estado_tenant SET facturacion_on = @facturacion_on, facturacion_version = @modulo_version
+ WHERE facturacion_version < @modulo_version;
+
 -- name: CrearParticionMovimientos :one
 SELECT crear_particion_movimientos(@mes::date)::boolean AS creada;

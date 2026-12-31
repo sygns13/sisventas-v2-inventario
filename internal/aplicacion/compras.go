@@ -128,47 +128,20 @@ func (h *hoja) lotesCompra(c Compra) ([]loteCompra, error) {
 // vencimiento; sin él, toma el de la compra.
 func (h *hoja) ingresarCompra(ctx context.Context, tx Tx, c Compra, lotes []loteCompra) error {
 	var codigos []CodigoLote
-	var conLote []uuid.UUID
 	for i, l := range c.Lineas {
 		if lotes[i].codigo != "" {
 			codigos = append(codigos, CodigoLote{ProductoID: l.ProductoID, Codigo: lotes[i].codigo})
-			conLote = append(conLote, l.ProductoID)
 		}
 	}
-	var existentes map[CodigoLote]uuid.UUID
-	var ordenes map[uuid.UUID]int
-	if len(codigos) > 0 {
-		var err error
-		if existentes, err = tx.LotesPorCodigo(ctx, c.EstablecimientoID, codigos); err != nil {
-			return err
-		}
-		ids := make([]uuid.UUID, 0, len(existentes))
-		for _, id := range existentes {
-			ids = append(ids, id)
-		}
-		if err := h.bloquearLotes(ctx, tx, ids, nil); err != nil {
-			return err
-		}
-		if ordenes, err = tx.MayorOrden(ctx, c.EstablecimientoID, unicos(conLote)); err != nil {
-			return err
-		}
+	entrada, err := h.abrirEntrada(ctx, tx, codigos)
+	if err != nil {
+		return err
 	}
-	creados := map[CodigoLote]*dominio.Lote{} // por código en minúsculas
 	for i, l := range c.Lineas {
 		var lote *dominio.Lote
 		if lc := lotes[i]; lc.codigo != "" {
-			clave := CodigoLote{ProductoID: l.ProductoID, Codigo: strings.ToLower(lc.codigo)}
-			if id, ok := existentes[CodigoLote{ProductoID: l.ProductoID, Codigo: lc.codigo}]; ok {
-				lote = h.lotes[id]
-			} else if lote = creados[clave]; lote == nil {
-				var err error
-				if lote, err = h.crearLote(l.ProductoID, lc.codigo, lc.vence, ordenes[l.ProductoID]); err != nil {
-					return err
-				}
-				creados[clave] = lote
-			}
-			if lote.FechaVencimiento == nil {
-				lote.FechaVencimiento = lc.vence
+			if lote, err = h.loteDeEntrada(entrada, l.ProductoID, lc.codigo, lc.vence); err != nil {
+				return err
 			}
 		}
 		costo, err := l.Costo.Entre(l.Factor) // por unidad base
@@ -180,6 +153,59 @@ func (h *hoja) ingresarCompra(ctx context.Context, tx Tx, c Compra, lotes []lote
 		}
 	}
 	return nil
+}
+
+// entrada: los lotes a los que entra mercadería por su código.
+type entrada struct {
+	existentes map[CodigoLote]uuid.UUID
+	ordenes    map[uuid.UUID]int
+	creados    map[CodigoLote]*dominio.Lote // por código en minúsculas
+}
+
+// abrirEntrada busca y bloquea los lotes que ya tienen esos códigos, con las
+// existencias ya bloqueadas.
+func (h *hoja) abrirEntrada(ctx context.Context, tx Tx, codigos []CodigoLote) (*entrada, error) {
+	e := &entrada{creados: map[CodigoLote]*dominio.Lote{}}
+	if len(codigos) == 0 {
+		return e, nil
+	}
+	var err error
+	if e.existentes, err = tx.LotesPorCodigo(ctx, h.doc.EstablecimientoID, codigos); err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, 0, len(e.existentes))
+	for _, id := range e.existentes {
+		ids = append(ids, id)
+	}
+	if err := h.bloquearLotes(ctx, tx, ids, nil); err != nil {
+		return nil, err
+	}
+	productos := make([]uuid.UUID, len(codigos))
+	for i, c := range codigos {
+		productos[i] = c.ProductoID
+	}
+	e.ordenes, err = tx.MayorOrden(ctx, h.doc.EstablecimientoID, unicos(productos))
+	return e, err
+}
+
+// loteDeEntrada: el lote que ya tiene el código, o uno nuevo. Un lote conserva
+// su vencimiento; sin él, toma vence (R626).
+func (h *hoja) loteDeEntrada(e *entrada, producto uuid.UUID, codigo string, vence *dominio.Fecha) (*dominio.Lote, error) {
+	clave := CodigoLote{ProductoID: producto, Codigo: strings.ToLower(codigo)}
+	lote := e.creados[clave]
+	if id, ok := e.existentes[CodigoLote{ProductoID: producto, Codigo: codigo}]; ok {
+		lote = h.lotes[id]
+	} else if lote == nil {
+		var err error
+		if lote, err = h.crearLote(producto, codigo, vence, e.ordenes[producto]); err != nil {
+			return nil, err
+		}
+		e.creados[clave] = lote
+	}
+	if lote.FechaVencimiento == nil {
+		lote.FechaVencimiento = vence
+	}
+	return lote, nil
 }
 
 // costosReposicion: el de cada unidad comprada; si se repite, el de su última

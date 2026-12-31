@@ -30,8 +30,8 @@ type Opciones struct {
 
 // Rutas registra las rutas del servicio en r (httpx.NewServer). Todo lo que
 // cuelga de Prefijo exige JWT válido y empresa activa, incluso las rutas
-// inexistentes (404) y los métodos no admitidos (405). Las transferencias
-// llegan en T6 y el cierre del conteo inicial en T7.
+// inexistentes (404) y los métodos no admitidos (405). El cierre del conteo
+// inicial llega en T7.
 func Rutas(opt Opciones) func(r chi.Router) {
 	switch {
 	case opt.Autenticacion == nil:
@@ -55,6 +55,7 @@ func Rutas(opt Opciones) func(r chi.Router) {
 				r.Use(auth.Require(permisos.Movimientos))
 				r.With(opt.Idempotencia).Post("/movimientos", h.registrarMovimiento)
 				r.With(opt.Idempotencia).Post("/ajustes", h.registrarAjuste)
+				r.With(opt.Idempotencia).Post("/transferencias", h.registrarTransferencia)
 				r.Put("/lotes/orden", h.ordenarLotes)
 				r.Put("/lotes/{id}", h.modificarLote)
 				r.Post("/lotes/{id}/desactivar", h.desactivarLote)

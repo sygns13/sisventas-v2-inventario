@@ -45,11 +45,13 @@ type DocumentosMovimiento struct {
 }
 
 type EstadoTenant struct {
-	TenantID      uuid.UUID
-	ModuloOn      bool
-	Estado        string
-	Version       int32
-	ModuloVersion int32
+	TenantID           uuid.UUID
+	ModuloOn           bool
+	Estado             string
+	Version            int32
+	ModuloVersion      int32
+	FacturacionOn      pgtype.Bool
+	FacturacionVersion int32
 }
 
 type EventosOmitido struct {

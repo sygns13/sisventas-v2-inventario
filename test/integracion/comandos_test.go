@@ -317,7 +317,7 @@ func TestComandos_EstadoDelModulo(t *testing.T) {
 	inicial().errores("inicial")
 	modulo := func(on bool, version int) {
 		t.Helper()
-		if err := a.aplicar(t, tA, natsapi.TipoModulos, obj{"modulos": obj{"inventario": on, "version": version}, "requiereAjusteInicial": on}); err != nil {
+		if err := a.aplicar(t, tA, natsapi.TipoModulos, obj{"modulos": obj{"inventario": on, "facturacionElectronica": true, "version": version}, "requiereAjusteInicial": on}); err != nil {
 			t.Fatal(err)
 		}
 	}

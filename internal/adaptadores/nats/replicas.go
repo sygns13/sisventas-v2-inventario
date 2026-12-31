@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -78,8 +79,9 @@ type establecimiento struct {
 }
 
 type modulos struct {
-	Inventario *bool `json:"inventario"`
-	Version    int32 `json:"version"`
+	Inventario  *bool `json:"inventario"`
+	Facturacion *bool `json:"facturacionElectronica"`
+	Version     int32 `json:"version"`
 }
 
 // decimal del contrato: hasta 12 enteros y 6 decimales (ADR-013). Se revisa
@@ -149,8 +151,8 @@ func Catalogo(ctx context.Context, tx pgx.Tx, e eventos.Event) error {
 	return eventos.Permanente(fmt.Errorf("tipo inesperado %s", e.Type))
 }
 
-// Organizacion guarda los establecimientos y el estado del módulo Inventario
-// del tenant (H-INV-09, ADR-014).
+// Organizacion guarda los establecimientos, el estado del módulo Inventario
+// del tenant (H-INV-09, ADR-014) y si factura electrónicamente (H-INV-06).
 func Organizacion(ctx context.Context, tx pgx.Tx, e eventos.Event) error {
 	switch e.Type {
 	case TipoEstablecimiento:
@@ -232,12 +234,16 @@ func guardarEstablecimientos(ctx context.Context, tx pgx.Tx, e eventos.Event, es
 }
 
 func guardarModulo(ctx context.Context, tx pgx.Tx, e eventos.Event, m *modulos, requiereAjuste, snapshot bool) error {
-	if m == nil || m.Inventario == nil || m.Version < 1 {
-		return eventos.Permanente(fmt.Errorf("%s sin modulos.inventario o modulos.version", e.Type))
+	if m == nil || m.Inventario == nil || m.Facturacion == nil || m.Version < 1 {
+		return eventos.Permanente(fmt.Errorf("%s sin modulos.inventario, modulos.facturacionElectronica o modulos.version", e.Type))
 	}
-	return sqlc.New(tx).GuardarModulo(ctx, sqlc.GuardarModuloParams{
+	q := sqlc.New(tx)
+	if err := q.GuardarModulo(ctx, sqlc.GuardarModuloParams{
 		TenantID: e.TenantID, ModuloOn: *m.Inventario, ModuloVersion: m.Version, RequiereAjuste: requiereAjuste, EsSnapshot: snapshot,
-	})
+	}); err != nil {
+		return err
+	}
+	return q.GuardarFacturacion(ctx, sqlc.GuardarFacturacionParams{FacturacionOn: pgtype.Bool{Bool: *m.Facturacion, Valid: true}, ModuloVersion: m.Version})
 }
 
 // ConsumirCatalogo mantiene las réplicas de Catálogo hasta que ctx termine.

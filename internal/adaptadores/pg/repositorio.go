@@ -128,7 +128,7 @@ func (t *txPG) Productos(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]do
 		if err != nil {
 			return nil, err
 		}
-		unidades[u.ProductoID] = append(unidades[u.ProductoID], dominio.Unidad{ID: u.ID, Abreviatura: u.Abreviatura, Factor: f[0], EsBase: u.EsBase})
+		unidades[u.ProductoID] = append(unidades[u.ProductoID], dominio.Unidad{ID: u.ID, Abreviatura: u.Abreviatura, CodigoSunat: u.CodigoSunat, Factor: f[0], EsBase: u.EsBase})
 	}
 	out := make(map[uuid.UUID]dominio.Producto, len(ps))
 	for _, p := range ps {
@@ -136,7 +136,7 @@ func (t *txPG) Productos(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]do
 		if err != nil {
 			return nil, err
 		}
-		out[p.ID] = dominio.Producto{ID: p.ID, ControlaLotes: p.ControlaLotes, Minimo: minimo, Unidades: unidades[p.ID]}
+		out[p.ID] = dominio.Producto{ID: p.ID, Codigo: p.Codigo, Nombre: p.Nombre, ControlaLotes: p.ControlaLotes, Minimo: minimo, Unidades: unidades[p.ID]}
 	}
 	return out, nil
 }
@@ -283,15 +283,20 @@ func (t *txPG) GuardarExistencias(ctx context.Context, es []dominio.Existencia) 
 }
 
 func (t *txPG) InsertarDocumento(ctx context.Context, d dominio.Documento) error {
+	guia, err := aGuia(d.Guia)
+	if err != nil {
+		return err
+	}
 	p := sqlc.InsertarDocumentoParams{
-		ID: d.ID, TenantID: t.tenant, Tipo: string(d.Tipo), EstablecimientoID: d.EstablecimientoID, MotivoCodigo: oNulo(d.MotivoCodigo),
+		ID: d.ID, TenantID: t.tenant, Tipo: string(d.Tipo), EstablecimientoID: d.EstablecimientoID,
+		EstablecimientoDestinoID: aUUID(d.DestinoID), Guia: guia, MotivoCodigo: oNulo(d.MotivoCodigo),
 		Motivo: aTexto(d.Motivo), EsConteoInicial: d.EsConteoInicial, CreadoPor: oNulo(d.CreadoPor), CreadoEn: d.CreadoEn,
 	}
 	if r := d.Referencia; r != nil {
 		p.ReferenciaTipo, p.ReferenciaID, p.ReferenciaNumero = texto(r.Tipo), texto(r.ID), oNulo(r.Numero)
 		p.RecepcionID = aUUID(r.RecepcionID)
 	}
-	err := t.q.InsertarDocumento(ctx, p)
+	err = t.q.InsertarDocumento(ctx, p)
 	if err != nil || len(d.Movimientos) == 0 {
 		return err
 	}

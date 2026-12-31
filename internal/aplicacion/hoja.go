@@ -55,11 +55,15 @@ type hoja struct {
 // nuevaHoja lee los productos.
 func (s *Servicio) nuevaHoja(ctx context.Context, tx Tx, doc dominio.Documento, productos []uuid.UUID) (*hoja, error) {
 	ps, err := tx.Productos(ctx, unicos(productos))
+	return hojaDe(s, doc, dominio.TipoMovimiento(doc.Tipo), ps, dominio.Errores{}), err
+}
+
+func hojaDe(s *Servicio, doc dominio.Documento, tipo dominio.TipoMovimiento, productos map[uuid.UUID]dominio.Producto, errs dominio.Errores) *hoja {
 	return &hoja{
-		s: s, doc: doc, tipo: dominio.TipoMovimiento(doc.Tipo), productos: ps, errs: dominio.Errores{},
+		s: s, doc: doc, tipo: tipo, productos: productos, errs: errs,
 		antes: map[uuid.UUID]dominio.Existencia{}, existencias: map[uuid.UUID]*dominio.Existencia{},
 		lotes: map[uuid.UUID]*dominio.Lote{}, nuevos: map[uuid.UUID]bool{}, yaTocada: map[uuid.UUID]bool{},
-	}, err
+	}
 }
 
 // abrirHoja de un documento que registra un usuario: además comprueba el
@@ -96,6 +100,16 @@ func (h *hoja) aBase(campo string, cantidad, factor dominio.Decimal) dominio.Dec
 // bloquear toma las existencias de los productos (creando las de crear) y los
 // lotes, en ese orden, y fija la hora del documento.
 func (h *hoja) bloquear(ctx context.Context, tx Tx, productos, crear, lotes, elegir []uuid.UUID) error {
+	if err := h.bloquearExistencias(ctx, tx, productos, crear); err != nil {
+		return err
+	}
+	if err := h.bloquearLotes(ctx, tx, lotes, elegir); err != nil {
+		return err
+	}
+	return h.fijarHora(ctx, tx)
+}
+
+func (h *hoja) bloquearExistencias(ctx context.Context, tx Tx, productos, crear []uuid.UUID) error {
 	est := h.doc.EstablecimientoID
 	if len(crear) > 0 {
 		if err := tx.CrearExistencias(ctx, est, unicos(crear)); err != nil {
@@ -114,9 +128,11 @@ func (h *hoja) bloquear(ctx context.Context, tx Tx, productos, crear, lotes, ele
 			h.ponerExistencia(dominio.Existencia{ProductoID: p, EstablecimientoID: est})
 		}
 	}
-	if err := h.bloquearLotes(ctx, tx, lotes, elegir); err != nil {
-		return err
-	}
+	return nil
+}
+
+// fijarHora del documento, con las existencias ya bloqueadas.
+func (h *hoja) fijarHora(ctx context.Context, tx Tx) (err error) {
 	h.doc.CreadoEn, err = tx.Ahora(ctx)
 	h.hoy = dominio.FechaLima(h.doc.CreadoEn)
 	return err
@@ -232,20 +248,34 @@ func (h *hoja) tocar(lista *[]uuid.UUID, id uuid.UUID) {
 // guardar escribe el documento y publica sus eventos. Con algún error
 // pendiente no escribe nada.
 func (h *hoja) guardar(ctx context.Context, tx Tx) (dominio.Documento, error) {
-	if len(h.doc.Movimientos) > maxMovimientos {
-		h.errs.Agregar("lineas", fmt.Sprintf("El documento genera más de %d movimientos: divídalo.", maxMovimientos))
+	return guardarDocumento(ctx, tx, h.doc, h.errs, h)
+}
+
+// guardarDocumento escribe doc con los saldos de sus hojas (una por
+// establecimiento). Sin movimientos (un conteo sin diferencias, R604) no
+// publica nada.
+func guardarDocumento(ctx context.Context, tx Tx, doc dominio.Documento, errs dominio.Errores, hs ...*hoja) (dominio.Documento, error) {
+	if len(doc.Movimientos) > maxMovimientos {
+		errs.Agregar("lineas", fmt.Sprintf("El documento genera más de %d movimientos: divídalo.", maxMovimientos))
 	}
-	if err := h.errs.Err(); err != nil {
+	if err := errs.Err(); err != nil {
 		return dominio.Documento{}, err
 	}
-	existencias, lotes, err := h.guardarSaldos(ctx, tx)
-	if err != nil {
+	evs := []Evento{{Tipo: TipoMovimientoRegistrado, Agregado: doc.ID, Version: 1, Data: VistaDocumento(doc)}}
+	for _, h := range hs {
+		existencias, lotes, err := h.guardarSaldos(ctx, tx)
+		if err != nil {
+			return dominio.Documento{}, err
+		}
+		evs = append(evs, h.eventosSaldos(existencias, lotes)...)
+	}
+	if err := tx.InsertarDocumento(ctx, doc); err != nil {
 		return dominio.Documento{}, err
 	}
-	if err := tx.InsertarDocumento(ctx, h.doc); err != nil {
-		return dominio.Documento{}, err
+	if len(doc.Movimientos) == 0 {
+		return doc, nil
 	}
-	return h.doc, publicar(ctx, tx, h.eventos(existencias, lotes))
+	return doc, publicar(ctx, tx, evs)
 }
 
 // guardarSaldos escribe las existencias y los lotes que cambiaron, con una
@@ -282,16 +312,6 @@ func (h *hoja) guardarSaldos(ctx context.Context, tx Tx) (existencias []dominio.
 		}
 	}
 	return existencias, lotes, nil
-}
-
-// eventos del documento. Sin movimientos (un conteo sin diferencias, R604) no
-// hay ninguno.
-func (h *hoja) eventos(existencias []dominio.Existencia, lotes []dominio.Lote) []Evento {
-	if len(h.doc.Movimientos) == 0 {
-		return nil
-	}
-	evs := []Evento{{Tipo: TipoMovimientoRegistrado, Agregado: h.doc.ID, Version: 1, Data: VistaDocumento(h.doc)}}
-	return append(evs, h.eventosSaldos(existencias, lotes)...)
 }
 
 // eventosSaldos: el estado de lo que devolvió guardarSaldos (R600, R601).

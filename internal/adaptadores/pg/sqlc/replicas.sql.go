@@ -55,6 +55,22 @@ func (q *Queries) GuardarEstablecimientos(ctx context.Context, arg GuardarEstabl
 	return err
 }
 
+const guardarFacturacion = `-- name: GuardarFacturacion :exec
+UPDATE estado_tenant SET facturacion_on = $1, facturacion_version = $2
+ WHERE facturacion_version < $2
+`
+
+type GuardarFacturacionParams struct {
+	FacturacionOn pgtype.Bool
+	ModuloVersion int32
+}
+
+// Después de GuardarModulo, que ya creó la fila.
+func (q *Queries) GuardarFacturacion(ctx context.Context, arg GuardarFacturacionParams) error {
+	_, err := q.db.Exec(ctx, guardarFacturacion, arg.FacturacionOn, arg.ModuloVersion)
+	return err
+}
+
 const guardarModulo = `-- name: GuardarModulo :exec
 INSERT INTO estado_tenant AS e (tenant_id, modulo_on, estado, modulo_version)
 VALUES ($1, $2, CASE WHEN $2 THEN 'INICIALIZANDO' ELSE 'APAGADO' END, $3)

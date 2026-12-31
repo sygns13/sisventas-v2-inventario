@@ -8,16 +8,18 @@ import (
 
 // Producto (réplica de Catálogo) con sus unidades.
 type Producto struct {
-	ID            uuid.UUID
-	ControlaLotes bool
-	Minimo        *Decimal
-	Unidades      []Unidad
+	ID             uuid.UUID
+	Codigo, Nombre string
+	ControlaLotes  bool
+	Minimo         *Decimal
+	Unidades       []Unidad
 }
 
 // Unidad de un producto (ProductoUnidad de Catálogo).
 type Unidad struct {
 	ID          uuid.UUID
 	Abreviatura string
+	CodigoSunat string  // catálogo SUNAT 03
 	Factor      Decimal // unidades base que contiene
 	EsBase      bool
 }
@@ -69,6 +71,12 @@ const (
 	FaltanteVenta TipoMovimiento = "FALTANTE_VENTA"
 )
 
+// Movimientos de una transferencia: uno en cada establecimiento.
+const (
+	TransferenciaSalida  TipoMovimiento = "TRANSFERENCIA_SALIDA"
+	TransferenciaIngreso TipoMovimiento = "TRANSFERENCIA_INGRESO"
+)
+
 // Movimientos de una compra.
 const (
 	IngresoCompra   TipoMovimiento = "INGRESO_COMPRA"
@@ -108,6 +116,8 @@ type Documento struct {
 	ID                uuid.UUID
 	Tipo              TipoDocumento
 	EstablecimientoID uuid.UUID
+	DestinoID         *uuid.UUID // solo en una transferencia
+	Guia              *Guia      // nil = sin guía de remisión
 	MotivoCodigo      string
 	Motivo            *string
 	Referencia        *Referencia

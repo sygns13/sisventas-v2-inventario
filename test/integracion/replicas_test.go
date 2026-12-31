@@ -267,12 +267,12 @@ func TestReplicas_EstadoTenant(t *testing.T) {
 	tid := testkit.TenantA
 	evento := func(on bool, version int, ajuste bool) func() error {
 		return func() error {
-			return e.aplicar(t, tid, natsapi.TipoModulos, obj{"modulos": obj{"inventario": on, "version": version}, "requiereAjusteInicial": ajuste})
+			return e.aplicar(t, tid, natsapi.TipoModulos, obj{"modulos": obj{"inventario": on, "facturacionElectronica": true, "version": version}, "requiereAjusteInicial": ajuste})
 		}
 	}
 	snapshot := func(on bool, version int) func() error {
 		return func() error {
-			return e.aplicar(t, tid, natsapi.TipoOrganizacionSnapshot, obj{"establecimientos": []any{}, "modulos": obj{"inventario": on, "version": version}})
+			return e.aplicar(t, tid, natsapi.TipoOrganizacionSnapshot, obj{"establecimientos": []any{}, "modulos": obj{"inventario": on, "facturacionElectronica": true, "version": version}})
 		}
 	}
 	activar := func() error { // lo que hará el cierre del conteo (T7)
@@ -304,6 +304,38 @@ func TestReplicas_EstadoTenant(t *testing.T) {
 	comprobar(t, "otra empresa", e.texto(t, testkit.TenantB, verEstado), "")
 }
 
+// Facturación electrónica (H-INV-06) lleva su propia versión: un snapshot de la
+// misma versión llena la de una empresa anterior a la columna.
+func TestReplicas_Facturacion(t *testing.T) {
+	e := nuevoEntorno(t)
+	tid := testkit.TenantA
+	if _, err := e.exec(t.Context(), tid, `INSERT INTO estado_tenant (tenant_id, modulo_on, estado, modulo_version) VALUES ('{T}', true, 'ACTIVO', 5)`); err != nil {
+		t.Fatal(err)
+	}
+	const ver = `SELECT concat_ws('/', facturacion_on::text, facturacion_version, estado, modulo_version) FROM estado_tenant`
+	comprobar(t, "desconocida", e.texto(t, tid, ver), "0/ACTIVO/5")
+	for i, p := range []struct {
+		snapshot, on bool
+		version      int
+		espera       string
+	}{
+		{true, false, 5, "false/5/ACTIVO/5"},
+		{false, true, 4, "false/5/ACTIVO/5"},
+		{true, true, 7, "true/7/ACTIVO/5"},
+		{false, false, 6, "true/7/ACTIVO/6"},
+		{false, false, 8, "false/8/ACTIVO/8"},
+	} {
+		d, tipo := obj{"modulos": obj{"inventario": true, "facturacionElectronica": p.on, "version": p.version}, "requiereAjusteInicial": false}, natsapi.TipoModulos
+		if p.snapshot {
+			d["establecimientos"], tipo = []any{}, natsapi.TipoOrganizacionSnapshot
+		}
+		if err := e.aplicar(t, tid, tipo, d); err != nil {
+			t.Fatal(err)
+		}
+		comprobar(t, fmt.Sprint("paso ", i), e.texto(t, tid, ver), p.espera)
+	}
+}
+
 // Un dato que no cumple el contrato es un error y no deja nada guardado.
 func TestReplicas_Invalidos(t *testing.T) {
 	e := nuevoEntorno(t)
@@ -317,9 +349,10 @@ func TestReplicas_Invalidos(t *testing.T) {
 		"snapshot sin productos":       {natsapi.TipoCatalogoSnapshot, obj{}},
 		"snapshot con uno malo":        {natsapi.TipoCatalogoSnapshot, obj{"productos": []any{con(p, obj{"id": uuid.NewString()}), sin(p, "activo")}}},
 		"snapshot sin módulos":         {natsapi.TipoOrganizacionSnapshot, obj{"establecimientos": []any{est}}},
-		"snapshot sin establecimiento": {natsapi.TipoOrganizacionSnapshot, obj{"modulos": obj{"inventario": true, "version": 1}}},
-		"módulos sin inventario":       {natsapi.TipoModulos, obj{"modulos": obj{"version": 1}, "requiereAjusteInicial": false}},
-		"módulos sin ajuste":           {natsapi.TipoModulos, obj{"modulos": obj{"inventario": true, "version": 1}}},
+		"snapshot sin establecimiento": {natsapi.TipoOrganizacionSnapshot, obj{"modulos": obj{"inventario": true, "facturacionElectronica": true, "version": 1}}},
+		"módulos sin inventario":       {natsapi.TipoModulos, obj{"modulos": obj{"facturacionElectronica": true, "version": 1}, "requiereAjusteInicial": false}},
+		"módulos sin facturación":      {natsapi.TipoModulos, obj{"modulos": obj{"inventario": true, "version": 1}, "requiereAjusteInicial": false}},
+		"módulos sin ajuste":           {natsapi.TipoModulos, obj{"modulos": obj{"inventario": true, "facturacionElectronica": true, "version": 1}}},
 		"tipo ajeno":                   {"pe.sisventas.catalogo.ReferenciaCatalogoActualizada.v1", obj{}},
 	}
 	for _, k := range []string{"id", "codigo", "nombre", "controlaLotes", "categoriaId", "activo", "version", "unidades"} {

@@ -317,6 +317,8 @@ func TestRestricciones(t *testing.T) {
 		{"transferencia al mismo establecimiento", fmt.Sprintf(doc, `'TRANSFERENCIA', '{EST}', '{EST}', NULL`), codCheck},
 		{"destino en un retiro", fmt.Sprintf(doc, `'RETIRO', '{EST}', '{PRO}', NULL`), codCheck},
 		{"guía en un retiro", fmt.Sprintf(doc, `'RETIRO', '{EST}', NULL, '{}'`), codCheck},
+		{"guía sin estado", fmt.Sprintf(doc, `'TRANSFERENCIA', '{EST}', '{PRO}', '{}'`), codCheck},
+		{"guía con otro estado", fmt.Sprintf(doc, `'TRANSFERENCIA', '{EST}', '{PRO}', '{"estado": "FIRMADO"}'`), codCheck},
 		{"movimiento de 0", fmt.Sprintf(mov, `'{DOC}', NULL`, `0, 8, current_date, NULL`), codCheck},
 		{"unidad de origen sin cantidad", fmt.Sprintf(mov, `'{DOC}', NULL`, `-1, 8, current_date, '{UNI}'`), codCheck},
 		{"documento de otra empresa", fmt.Sprintf(mov, `'`+id(tB, "DOC")+`', NULL`, `-1, 8, current_date, NULL`), codFK},

@@ -18,6 +18,7 @@ import (
 type Inventario interface {
 	RegistrarMovimiento(ctx context.Context, actor string, d aplicacion.DatosMovimiento) (dominio.Documento, error)
 	RegistrarAjuste(ctx context.Context, actor string, d aplicacion.DatosAjuste) (dominio.Documento, error)
+	RegistrarTransferencia(ctx context.Context, actor string, d aplicacion.DatosTransferencia) (dominio.Documento, error)
 	ModificarLote(ctx context.Context, id uuid.UUID, version int, d dominio.DatosLote) (dominio.Lote, error)
 	OrdenarLotes(ctx context.Context, establecimiento, producto uuid.UUID, ids []uuid.UUID) error
 	DesactivarLote(ctx context.Context, id uuid.UUID) error
@@ -141,10 +142,10 @@ type documentoJSON struct {
 	Tipo                     string           `json:"tipo"`
 	EstablecimientoID        uuid.UUID        `json:"establecimientoId"`
 	EstablecimientoDestinoID *uuid.UUID       `json:"establecimientoDestinoId"`
-	MotivoCodigo             string           `json:"motivoCodigo"`
+	MotivoCodigo             *string          `json:"motivoCodigo"`
 	Motivo                   *string          `json:"motivo"`
 	EsConteoInicial          bool             `json:"esConteoInicial"`
-	Guia                     *struct{}        `json:"guia"` // T6
+	Guia                     *guiaResp        `json:"guia"`
 	CreadoEn                 time.Time        `json:"creadoEn"`
 	Movimientos              []movimientoResp `json:"movimientos"`
 }
@@ -169,7 +170,8 @@ func responderDocumento(w http.ResponseWriter, r *http.Request) func(dominio.Doc
 		}
 		v := aplicacion.VistaDocumento(d)
 		res := documentoJSON{
-			ID: v.ID, Tipo: v.Tipo, EstablecimientoID: v.EstablecimientoID, MotivoCodigo: d.MotivoCodigo, Motivo: v.Motivo,
+			ID: v.ID, Tipo: v.Tipo, EstablecimientoID: v.EstablecimientoID,
+			EstablecimientoDestinoID: v.EstablecimientoDestinoID, MotivoCodigo: v.MotivoCodigo, Motivo: v.Motivo, Guia: vistaGuia(d.Guia),
 			EsConteoInicial: v.EsConteoInicial, CreadoEn: v.CreadoEn, Movimientos: make([]movimientoResp, 0, len(v.Movimientos)),
 		}
 		for _, m := range v.Movimientos {

@@ -89,6 +89,16 @@ type Tx interface {
 	// GuardarCostosReposicion reemplaza el de cada unidad.
 	GuardarCostosReposicion(ctx context.Context, cs []CostoReposicion, en time.Time) error
 
+	// Establecimientos: los que no están en la réplica faltan en el mapa.
+	Establecimientos(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Establecimiento, error)
+	// FacturacionActiva: el módulo de facturación electrónica; true si aún no se
+	// conoce.
+	FacturacionActiva(ctx context.Context) (bool, error)
+	// GuiaParaActualizar de una transferencia; dominio.ErrNoEncontrado si no
+	// existe o no lleva guía.
+	GuiaParaActualizar(ctx context.Context, transferencia uuid.UUID) (dominio.Guia, error)
+	GuardarGuia(ctx context.Context, transferencia uuid.UUID, g dominio.Guia) error
+
 	// OmitirEvento lo registra para la auditoría (H-INV-09).
 	OmitirEvento(ctx context.Context, e EventoRecibido) error
 
@@ -100,6 +110,12 @@ type Tx interface {
 type CodigoLote struct {
 	ProductoID uuid.UUID `json:"producto_id"`
 	Codigo     string    `json:"codigo"`
+}
+
+// Establecimiento: sus datos para la guía de remisión.
+type Establecimiento struct {
+	ID                                     uuid.UUID
+	CodigoSunat, Nombre, Direccion, Ubigeo string
 }
 
 // CostoReposicion de una unidad, según su última compra (R596), sin IGV.

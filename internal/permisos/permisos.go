@@ -10,10 +10,23 @@ import (
 
 // Permisos (07 requirements §5.1).
 const (
-	// Leer: existencias, lotes y movimientos (GraphQL, T8).
+	// Leer: existencias, lotes, movimientos y conteo inicial (GraphQL).
 	Leer = "inventario:leer"
+	// Costos: ver el costo promedio y el de cada movimiento (GraphQL); sin él, null.
+	Costos = "inventario:costos"
 	// Movimientos: retiros, ingresos libres, ajustes, transferencias, lotes y conteo inicial.
 	Movimientos = "inventario:movimientos"
+
+	// Solo cuentas de servicio, en el gRPC interno (design §4.2).
+
+	// ProductoResumen: ExistenciasYMovimientos.
+	ProductoResumen = "inventario:producto-resumen"
+	// Existencias: ObtenerExistencias.
+	Existencias = "inventario:existencias-leer"
+	// Snapshots: pedir InventarioSnapshot de tenants concretos.
+	Snapshots = "inventario:snapshots"
+	// SnapshotsTodos: además, pedirlo sin indicar tenants (= todos).
+	SnapshotsTodos = "inventario:snapshots-todos"
 )
 
 //go:embed politica.yaml

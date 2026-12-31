@@ -6,8 +6,10 @@
 //     (esquema y ejemplo; las pruebas pasan los ejemplos por los consumidores) y el
 //     esquema de los que se publican, en contratos/eventos/. Las pruebas de
 //     integración validan el outbox contra ellos (Validador).
-//   - Proto: el gRPC de Catálogo y Organización (cliente de SolicitarSnapshots)
-//     en contratos/proto/, la fuente de los stubs (task proto:gen).
+//   - Proto: el gRPC propio y el de Catálogo y Organización (cliente de
+//     SolicitarSnapshots) en contratos/proto/, la fuente de los stubs (task
+//     proto:gen).
+//   - GraphQL: el SDL del subgrafo en contratos/graphql/ (task gql:gen).
 package contratos
 
 import (
@@ -34,7 +36,7 @@ const Manifiesto = "MANIFIESTO.sha256"
 // Sufijo bajo las rutas de Incluir (relativas, con "/"; una que termina en
 // "/" incluye los archivos de ese directorio, sin subdirectorios).
 type Copia struct {
-	Nombre  string // para los mensajes: "eventos", "proto"
+	Nombre  string // para los mensajes: "eventos", "proto", "SDL"
 	Sync    string // tarea que regenera la copia
 	Sufijo  string
 	Incluir []string
@@ -59,6 +61,7 @@ var Eventos = Copia{
 		"inventario/ReservaLiberada.v1.schema.json", "inventario/StockDescontado.v1.schema.json",
 		"inventario/DescuadreInventario.v1.schema.json", "inventario/ReversionIngresoRechazada.v1.schema.json",
 		"inventario/TransferenciaRegistrada.v1.schema.json", "inventario/EstadoInventarioActualizado.v1.schema.json",
+		"inventario/InventarioSnapshot.v1.schema.json",
 		"ventas/VentaPorConfirmar.v1.schema.json", "ventas/ejemplos/VentaPorConfirmar.v1.json",
 		"ventas/VentaConfirmada.v1.schema.json", "ventas/ejemplos/VentaConfirmada.v1.json",
 		"ventas/VentaAnulada.v1.schema.json", "ventas/ejemplos/VentaAnulada.v1.json",
@@ -69,10 +72,16 @@ var Eventos = Copia{
 	},
 }
 
-// Proto: el gRPC de los servicios que alimentan las réplicas.
+// Proto: el gRPC propio y el de los servicios que alimentan las réplicas.
 var Proto = Copia{
 	Nombre: "proto", Sync: "task contratos:sync", Sufijo: ".proto",
-	Incluir: []string{"sv/catalogo/v1/", "sv/organizacion/v1/"},
+	Incluir: []string{"sv/inventario/v1/", "sv/catalogo/v1/", "sv/organizacion/v1/"},
+}
+
+// GraphQL: el SDL del subgrafo de lectura (design §4.3, ADR-008).
+var GraphQL = Copia{
+	Nombre: "SDL", Sync: "task contratos:sync", Sufijo: ".graphql",
+	Incluir: []string{"inventario.graphql"},
 }
 
 func (c Copia) incluido(rel string) bool {

@@ -25,3 +25,15 @@ func ParseFecha(s string) (Fecha, error) {
 
 // FechaLima: fecha de negocio de un instante (INV-R8).
 func FechaLima(t time.Time) Fecha { return Fecha(t.In(lima).Format(time.DateOnly)) }
+
+// Inicio: el instante en que empieza el día, en Lima.
+func (f Fecha) Inicio() time.Time {
+	t, _ := time.ParseInLocation(time.DateOnly, string(f), lima)
+	return t.UTC()
+}
+
+// MasDias suma días de calendario.
+func (f Fecha) MasDias(n int) Fecha {
+	t, _ := time.Parse(time.DateOnly, string(f))
+	return Fecha(t.AddDate(0, 0, n).Format(time.DateOnly))
+}

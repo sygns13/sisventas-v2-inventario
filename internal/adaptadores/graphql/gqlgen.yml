@@ -1,0 +1,95 @@
+# gqlgen (ADR-008; Federation v2.5): `task gql:gen` regenera generado/ desde la copia versionada del SDL
+# (contratos/graphql, task contratos:sync). Resolvers a mano en *.resolvers.go (gqlgen conserva su cuerpo).
+schema:
+  - ../../../contratos/graphql/inventario.graphql
+exec:
+  filename: generado/exec.go
+  package: generado
+federation:
+  filename: generado/federation.go
+  package: generado
+  version: 2
+  # _entities: una llamada por tipo con todas sus representaciones (GQL-R2), sin tocar el SDL del contrato (R233).
+  options:
+    entity_resolver_multi: true
+model:
+  filename: generado/modelos.go
+  package: generado
+resolver:
+  layout: follow-schema
+  dir: .
+  package: graphqlapi
+  filename_template: "{name}.resolvers.go"
+  type: Resolver
+omit_gqlgen_version_in_file_notice: true
+omit_getters: true
+models:
+  ID:
+    model:
+      - github.com/99designs/gqlgen/graphql.ID
+      - github.com/99designs/gqlgen/graphql.UUID
+  Int:
+    model: github.com/99designs/gqlgen/graphql.Int
+  Decimal:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Decimal
+  Date:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Date
+  DateTime:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.DateTime
+  EstadoStock:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/dominio.EstadoStock
+  SituacionLote:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/dominio.SituacionLote
+  EstadoGuia:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/dominio.EstadoGuia
+  TipoMovimiento:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/dominio.TipoMovimiento
+  TipoDocumentoMovimiento:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/dominio.TipoDocumento
+  EstadoInventario:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/aplicacion.EstadoInventario
+  MotivoAvisoConteo:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/aplicacion.MotivoAviso
+  ConteosEstado:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/aplicacion.ConteosEstado
+  # Entidades federadas y tipos sobre los de dominio.
+  Producto:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Producto
+    fields:
+      existencias: { resolver: true }
+      existenciasPorEstablecimiento: { resolver: true }
+  Establecimiento:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Establecimiento
+  ProductoUnidad:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.ProductoUnidad
+  StockEstablecimiento:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.StockEstablecimiento
+  Existencias:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Existencias
+    fields:
+      costoPromedio: { resolver: true }
+      lotes: { resolver: true }
+  Lote:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Lote
+    fields:
+      situacion: { resolver: true }
+  LoteMovimiento:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/dominio.Lote
+  Movimiento:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Movimiento
+    fields:
+      documento: { resolver: true }
+      lote: { resolver: true }
+      costoUnitario: { resolver: true }
+  DocumentoMovimiento:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Documento
+    fields:
+      movimientos: { resolver: true }
+  Transferencia:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Transferencia
+    fields:
+      movimientos: { resolver: true }
+  ReferenciaMovimiento:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Referencia
+  GuiaTransferencia:
+    model: github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql/modelo.Guia

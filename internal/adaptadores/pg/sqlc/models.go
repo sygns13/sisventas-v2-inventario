@@ -85,6 +85,22 @@ type Existencia struct {
 	ActualizadoEn     time.Time
 }
 
+type InventarioStock struct {
+	EstablecimientoID uuid.UUID
+	ProductoID        uuid.UUID
+	Codigo            string
+	Nombre            string
+	TextoBusqueda     string
+	CategoriaID       uuid.UUID
+	MarcaID           pgtype.UUID
+	Minimo            pgtype.Numeric
+	Fisico            pgtype.Numeric
+	Reservado         pgtype.Numeric
+	CostoPromedio     pgtype.Numeric
+	Version           int64
+	Estado            string
+}
+
 type Lote struct {
 	ID                uuid.UUID
 	TenantID          uuid.UUID
@@ -164,6 +180,7 @@ type RProducto struct {
 	MarcaID       pgtype.UUID
 	Activo        bool
 	Version       int32
+	TextoBusqueda string
 }
 
 type RProductoUnidade struct {

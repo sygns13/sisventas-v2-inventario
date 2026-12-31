@@ -27,6 +27,7 @@ import (
 	"github.com/sygns13/sisventas-v2-libs-go/idem"
 	"github.com/sygns13/sisventas-v2-libs-go/testkit"
 
+	graphqlapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/graphql"
 	httpapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/http"
 	natsapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/nats"
 	"github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/pg"
@@ -43,6 +44,7 @@ type api struct {
 	svc     *aplicacion.Servicio
 	ventas  eventos.Handler
 	compras eventos.Handler
+	sqls    *consultasSQL // las del subgrafo
 }
 
 // nuevaAPI levanta una BD migrada con las réplicas de ambos tenants (ver
@@ -71,10 +73,16 @@ func montarAPI(t *testing.T) *api {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.sqls = &consultasSQL{}
+	consultas, err := aplicacion.NuevasConsultas(pg.NuevoLector(a.sqls.pool(t, a.bd.App)), 30)
+	if err != nil {
+		t.Fatal(err)
+	}
 	a.h = httpx.Handler(httpx.Config{}, httpapi.Rutas(httpapi.Opciones{
 		Autenticacion: auth.HTTPMiddleware(v),
 		Idempotencia:  idem.Middleware(a.app, idem.Opciones{}),
 		Inventario:    a.svc,
+		GraphQL:       graphqlapi.Handler(consultas),
 	}))
 	val, err := contratos.NuevoValidador("../../contratos/eventos")
 	if err != nil {

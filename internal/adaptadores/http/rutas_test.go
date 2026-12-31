@@ -74,7 +74,32 @@ func servidor(t *testing.T) (http.Handler, *authkit.IdP, *falso) {
 		Autenticacion: auth.HTTPMiddleware(v),
 		Idempotencia:  func(h http.Handler) http.Handler { return h },
 		Inventario:    f,
+		GraphQL:       http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 	})), idp, f
+}
+
+// El subgrafo está fuera de Prefijo, solo por POST y con la misma autenticación.
+func TestRutas_GraphQL(t *testing.T) {
+	h, idp, _ := servidor(t)
+	for _, c := range []struct {
+		metodo, token string
+		want          int
+	}{
+		{http.MethodPost, idp.Firmar(idp.Usuario(uuid.New(), "vendedor")), http.StatusOK},
+		{http.MethodPost, idp.Firmar(idp.Plataforma()), http.StatusForbidden},
+		{http.MethodPost, "", http.StatusUnauthorized},
+		{http.MethodGet, "", http.StatusMethodNotAllowed},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), c.metodo, httpapi.RutaGraphQL, nil)
+		if c.token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("%s: %d, se esperaba %d", c.metodo, rec.Code, c.want)
+		}
+	}
 }
 
 const (

@@ -103,67 +103,88 @@ func comprobar(t *testing.T, que, fue, espera string) {
 	}
 }
 
+// bus: un NATS propio con los streams pedidos y consumidores del servicio.
+type bus struct {
+	entorno
+	t             *testing.T
+	jsPub, jsCons jetstream.JetStream
+}
+
+func nuevoBus(t *testing.T, e entorno, streams ...string) bus {
+	t.Helper()
+	nats := testkit.NATS(t)
+	b := bus{entorno: e, t: t}
+	_, b.jsPub = nats.Conectar(t)
+	_, b.jsCons = nats.Conectar(t)
+	testkit.CrearStreams(t, b.jsPub, streams...)
+	return b
+}
+
+// consumir corre fn hasta el fin de la prueba; un error suyo la hace fallar.
+func (b bus) consumir(fn func(ctx context.Context) error) {
+	ctx, cancel := context.WithCancel(b.t.Context())
+	fin := make(chan error, 1)
+	go func() { fin <- fn(ctx) }()
+	b.t.Cleanup(func() {
+		cancel()
+		if err := <-fin; err != nil {
+			b.t.Errorf("consumidor: %v", err)
+		}
+	})
+}
+
+// publicar sin Nats-Msg-Id: la repetición llega al consumidor y la descarta la
+// inbox.
+func (b bus) publicar(ev eventos.Event) {
+	b.t.Helper()
+	cuerpo, err := json.Marshal(ev)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	subj, err := eventos.SubjectNATS(ev.Type)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if _, err := b.jsPub.Publish(b.t.Context(), subj, cuerpo); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b bus) esperar(que string, listo func() bool) {
+	b.t.Helper()
+	for lim := time.Now().Add(20 * time.Second); !listo(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(lim) {
+			b.t.Fatalf("sin terminar: %s", que)
+		}
+	}
+}
+
+func (b bus) procesado(ev eventos.Event) {
+	b.t.Helper()
+	b.esperar(ev.Type, func() bool {
+		return b.texto(b.t, ev.TenantID, "SELECT event_id::text FROM inbox WHERE event_id = '"+ev.ID.String()+"'") != ""
+	})
+}
+
+func (b bus) dlq(durable string) uint64 {
+	s, err := b.jsPub.Stream(b.t.Context(), "DLQ")
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	i, err := s.Info(b.t.Context(), jetstream.WithSubjectFilter(eventos.SubjectDLQ(durable)))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return i.State.Subjects[eventos.SubjectDLQ(durable)]
+}
+
 // Las réplicas se llenan desde los snapshots por NATS; repetidos, desordenados
 // o inválidos no las dañan.
 func TestReplicas_NATS(t *testing.T) {
 	e := nuevoEntorno(t)
-	nats := testkit.NATS(t)
-	_, jsPub := nats.Conectar(t)
-	_, jsCons := nats.Conectar(t)
-	testkit.CrearStreams(t, jsPub, "organizacion", "catalogo")
-	ctx, cancel := context.WithCancel(t.Context())
-	fin := make(chan error, 2)
-	go func() { fin <- natsapi.ConsumirOrganizacion(ctx, jsCons, e.app) }()
-	go func() { fin <- natsapi.ConsumirCatalogo(ctx, jsCons, e.app) }()
-	t.Cleanup(func() {
-		cancel()
-		for range cap(fin) {
-			if err := <-fin; err != nil {
-				t.Errorf("consumidor: %v", err)
-			}
-		}
-	})
-
-	publicar := func(ev eventos.Event) {
-		t.Helper()
-		b, err := json.Marshal(ev)
-		if err != nil {
-			t.Fatal(err)
-		}
-		subj, err := eventos.SubjectNATS(ev.Type)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Sin Nats-Msg-Id: la repetición llega al consumidor y la descarta la inbox.
-		if _, err := jsPub.Publish(t.Context(), subj, b); err != nil {
-			t.Fatal(err)
-		}
-	}
-	esperar := func(que string, listo func() bool) {
-		t.Helper()
-		for lim := time.Now().Add(20 * time.Second); !listo(); time.Sleep(20 * time.Millisecond) {
-			if time.Now().After(lim) {
-				t.Fatalf("sin terminar: %s", que)
-			}
-		}
-	}
-	procesado := func(ev eventos.Event) {
-		t.Helper()
-		esperar(ev.Type, func() bool {
-			return e.texto(t, ev.TenantID, "SELECT event_id::text FROM inbox WHERE event_id = '"+ev.ID.String()+"'") != ""
-		})
-	}
-	dlq := func(durable string) uint64 {
-		s, err := jsPub.Stream(t.Context(), "DLQ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		i, err := s.Info(t.Context(), jetstream.WithSubjectFilter(eventos.SubjectDLQ(durable)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return i.State.Subjects[eventos.SubjectDLQ(durable)]
-	}
+	b := nuevoBus(t, e, "organizacion", "catalogo")
+	b.consumir(func(ctx context.Context) error { return natsapi.ConsumirOrganizacion(ctx, b.jsCons, e.app) })
+	b.consumir(func(ctx context.Context) error { return natsapi.ConsumirCatalogo(ctx, b.jsCons, e.app) })
 
 	org, cat := ejemplo(t, "organizacion/ejemplos/OrganizacionSnapshot"), ejemplo(t, "catalogo/ejemplos/CatalogoSnapshot")
 	tid := cat.TenantID
@@ -171,36 +192,36 @@ func TestReplicas_NATS(t *testing.T) {
 		productos = "CER-620/1/true/true/-/UND:NIU:1* | PAP-A4-75/3/true/false/20/PQT:PK:1*,CJ10:BX:10"
 		ests      = "A01/0001/Almacén Norte/020101/true/true/3 | P01/0000/Principal/020101/true/true/1"
 	)
-	publicar(org)
-	publicar(cat)
-	procesado(org)
-	procesado(cat)
+	b.publicar(org)
+	b.publicar(cat)
+	b.procesado(org)
+	b.procesado(cat)
 	comprobar(t, "productos", e.texto(t, tid, verProductos), productos)
 	comprobar(t, "establecimientos", e.texto(t, tid, verEstablecimientos), ests)
 	comprobar(t, "estado", e.texto(t, tid, verEstado), "INICIALIZANDO/true/1/1")
 
 	// El mismo evento otra vez, uno anterior (v1) y otro snapshot igual: nada cambia.
-	publicar(cat)
+	b.publicar(cat)
 	viejo := ejemplo(t, "catalogo/ejemplos/ProductoRegistrado")
-	publicar(viejo)
+	b.publicar(viejo)
 	otro := cat
 	otro.ID = uuid.Must(uuid.NewV7())
-	publicar(otro)
-	procesado(viejo)
-	procesado(otro)
+	b.publicar(otro)
+	b.procesado(viejo)
+	b.procesado(otro)
 	comprobar(t, "productos tras repetir", e.texto(t, tid, verProductos), productos)
 
 	// Un evento inválido va a la DLQ sin reintentos y el consumidor sigue.
 	malo := viejo
 	malo.ID, malo.Data = uuid.Must(uuid.NewV7()), json.RawMessage(`{"id": "x"}`)
-	publicar(malo)
+	b.publicar(malo)
 	maloOrg := ejemplo(t, "organizacion/ejemplos/EstablecimientoActualizado")
 	maloOrg.ID, maloOrg.Data = uuid.Must(uuid.NewV7()), json.RawMessage(`{}`)
-	publicar(maloOrg)
-	esperar("DLQ", func() bool { return dlq(natsapi.DurableCatalogo) == 1 && dlq(natsapi.DurableOrganizacion) == 1 })
+	b.publicar(maloOrg)
+	b.esperar("DLQ", func() bool { return b.dlq(natsapi.DurableCatalogo) == 1 && b.dlq(natsapi.DurableOrganizacion) == 1 })
 	mod := ejemplo(t, "organizacion/ejemplos/ModulosEmpresaActualizados")
-	publicar(mod)
-	procesado(mod)
+	b.publicar(mod)
+	b.procesado(mod)
 	comprobar(t, "estado tras el evento", e.texto(t, tid, verEstado), "INICIALIZANDO/true/1/3")
 
 	// Otra empresa no ve nada.

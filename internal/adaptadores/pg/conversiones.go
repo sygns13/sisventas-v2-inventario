@@ -13,6 +13,16 @@ import (
 
 func texto(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 
+// oNulo: NULL si es vacío.
+func oNulo(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
+
+func deUUID(u pgtype.UUID) *uuid.UUID {
+	if !u.Valid {
+		return nil
+	}
+	return new(uuid.UUID(u.Bytes))
+}
+
 func aTexto(s *string) pgtype.Text {
 	if s == nil {
 		return pgtype.Text{}
@@ -82,6 +92,7 @@ type filaLote struct {
 	FechaIngreso      dominio.Fecha  `json:"fecha_ingreso"`
 	FechaVencimiento  *dominio.Fecha `json:"fecha_vencimiento"`
 	Fisico            string         `json:"fisico"`
+	Reservado         string         `json:"reservado"`
 	Orden             int            `json:"orden"`
 	Activo            bool           `json:"activo"`
 	Version           int            `json:"version"`
@@ -91,8 +102,17 @@ type filaExistencia struct {
 	ProductoID        uuid.UUID `json:"producto_id"`
 	EstablecimientoID uuid.UUID `json:"establecimiento_id"`
 	Fisico            string    `json:"fisico"`
+	Reservado         string    `json:"reservado"`
 	CostoPromedio     *string   `json:"costo_promedio"`
 	Version           int64     `json:"version"`
+}
+
+type filaLineaReserva struct {
+	LineaID           string     `json:"linea_id"`
+	ProductoID        uuid.UUID  `json:"producto_id"`
+	EstablecimientoID uuid.UUID  `json:"establecimiento_id"`
+	LoteID            *uuid.UUID `json:"lote_id"`
+	Cantidad          string     `json:"cantidad_base"`
 }
 
 type filaMovimiento struct {

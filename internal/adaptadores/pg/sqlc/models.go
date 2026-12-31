@@ -40,6 +40,7 @@ type DocumentosMovimiento struct {
 	Origen                   string
 	CreadoPor                pgtype.Text
 	CreadoEn                 time.Time
+	ReferenciaNumero         pgtype.Text
 }
 
 type EstadoTenant struct {
@@ -163,12 +164,13 @@ type RProductoUnidade struct {
 }
 
 type Reserva struct {
-	ID       uuid.UUID
-	TenantID uuid.UUID
-	VentaID  uuid.UUID
-	Estado   string
-	ExpiraEn time.Time
-	CreadoEn time.Time
+	ID               uuid.UUID
+	TenantID         uuid.UUID
+	VentaID          uuid.UUID
+	Estado           string
+	ExpiraEn         time.Time
+	CreadoEn         time.Time
+	MotivoLiberacion pgtype.Text
 }
 
 type ReservaLinea struct {

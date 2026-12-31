@@ -18,7 +18,7 @@ func TestMaxMovimientos_CabeEnUnMensaje(t *testing.T) {
 	d := dominio.Documento{ID: id, Tipo: dominio.IngresoLibre}
 	for range maxMovimientos {
 		d.Movimientos = append(d.Movimientos, dominio.Movimiento{
-			ID: id, Tipo: dominio.IngresoLibre, ProductoID: id, EstablecimientoID: id, LoteID: &id, Cantidad: -n, Saldo: n, Costo: &n,
+			ID: id, Tipo: dominio.ReversionVenta, ProductoID: id, EstablecimientoID: id, LoteID: &id, Cantidad: -n, Saldo: n, Costo: &n,
 			PromedioResultante: &n, Origen: &dominio.Origen{UnidadID: id, Cantidad: n, Factor: n}, FechaNegocio: "2026-12-30",
 			RegistradoEn: time.Date(2026, 12, 30, 15, 4, 5, 123456000, time.UTC),
 		})

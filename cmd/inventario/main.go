@@ -2,8 +2,9 @@
 //
 // Wiring: config → obs → verificador JWT (libs-go/auth, JWKS del IdP) →
 // migraciones (rol _owner) → pools _app y _relay → dos conexiones NATS (relay
-// y consumidores, R86) → HTTP + relay del outbox + consumidores de réplicas +
-// job de particiones, hasta SIGINT/SIGTERM.
+// y consumidores, R86) → HTTP + relay del outbox + consumidores (réplicas y
+// saga de venta) + jobs (particiones y expiración de reservas), hasta
+// SIGINT/SIGTERM.
 //
 //	inventario                               sirve
 //	inventario salud                         GET /health/ready local (healthcheck del contenedor distroless)
@@ -12,6 +13,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -35,6 +37,7 @@ import (
 	natsapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/nats"
 	"github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/pg"
 	"github.com/sygns13/sisventas-v2-inventario/internal/aplicacion"
+	"github.com/sygns13/sisventas-v2-inventario/internal/expiracion"
 	"github.com/sygns13/sisventas-v2-inventario/internal/particiones"
 	"github.com/sygns13/sisventas-v2-inventario/internal/permisos"
 	"github.com/sygns13/sisventas-v2-inventario/migrations"
@@ -48,6 +51,7 @@ type Config struct {
 	HTTP        httpx.Config
 	NATS        eventos.Config
 	Particiones particiones.Config
+	Reservas    expiracion.Config
 
 	Env      string `env:"ENV" default:"local"`
 	DSNApp   string `env:"PG_DSN_APP" required:"true"`   // rol inventario_app (RLS)
@@ -89,7 +93,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := cfg.Particiones.Validar(); err != nil {
+	if err := errors.Join(cfg.Particiones.Validar(), cfg.Reservas.Validar()); err != nil {
 		return err
 	}
 	// JWT validado en el servicio aunque venga por Traefik (ADR-019, H-IDN-03).
@@ -133,11 +137,14 @@ func run() error {
 	}
 	defer func() { _ = ncCons.Drain() }()
 
+	repo := pg.NuevoRepositorio(poolApp)
+	svc := aplicacion.NuevoServicio(repo, cfg.Reservas.TTL)
+
 	cfg.HTTP.Checks = []httpx.Check{datos.Check(poolApp), eventos.Check(ncRelay), eventos.Check(ncCons), auth.Check(verificador)}
 	srv := httpx.NewServer(cfg.HTTP, httpapi.Rutas(httpapi.Opciones{
 		Autenticacion: auth.HTTPMiddleware(verificador),
 		Idempotencia:  idem.Middleware(poolApp, idem.Opciones{}),
-		Inventario:    aplicacion.NuevoServicio(pg.NuevoRepositorio(poolApp)),
+		Inventario:    svc,
 	}))
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -148,7 +155,9 @@ func run() error {
 	g.Go(func() error { return eventos.RunRelay(gctx, poolRelay, jsRelay, eventos.RelayOpts{}) })
 	g.Go(func() error { return natsapi.ConsumirOrganizacion(gctx, jsCons, poolApp) })
 	g.Go(func() error { return natsapi.ConsumirCatalogo(gctx, jsCons, poolApp) })
+	g.Go(func() error { return natsapi.ConsumirVentas(gctx, jsCons, poolApp, svc) })
 	g.Go(func() error { return particiones.Correr(gctx, poolApp, cfg.Particiones) })
+	g.Go(func() error { return expiracion.Correr(gctx, repo, svc, cfg.Reservas) })
 	return g.Wait()
 }
 

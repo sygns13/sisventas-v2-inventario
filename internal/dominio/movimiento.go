@@ -56,10 +56,32 @@ func (o Origen) Parcial(base Decimal) (Origen, error) {
 	return o, err
 }
 
+// TipoMovimiento del kardex. En los documentos que registra un usuario es el
+// tipo del documento.
+type TipoMovimiento string
+
+// Movimientos de una venta.
+const (
+	SalidaVenta    TipoMovimiento = "SALIDA_VENTA"
+	ReversionVenta TipoMovimiento = "REVERSION_VENTA"
+	// FaltanteVenta: lo vendido que no había. No mueve el físico: su saldo es el
+	// que quedó y no se suma con los demás movimientos (R608).
+	FaltanteVenta TipoMovimiento = "FALTANTE_VENTA"
+)
+
+// ReferenciaVenta: Referencia.Tipo de los documentos de una venta.
+const ReferenciaVenta = "VENTA"
+
+// Referencia de lo que originó un documento.
+type Referencia struct {
+	Tipo, ID string
+	Numero   string // visible: el comprobante, F001-00000412; vacío = sin número
+}
+
 // Movimiento: línea del kardex (INV-R3).
 type Movimiento struct {
 	ID                            uuid.UUID
-	Tipo                          TipoDocumento
+	Tipo                          TipoMovimiento
 	ProductoID, EstablecimientoID uuid.UUID
 	LoteID                        *uuid.UUID
 	Cantidad                      Decimal // con signo
@@ -77,8 +99,9 @@ type Documento struct {
 	EstablecimientoID uuid.UUID
 	MotivoCodigo      string
 	Motivo            *string
+	Referencia        *Referencia
 	EsConteoInicial   bool
-	CreadoPor         string
+	CreadoPor         string // vacío = lo originó un evento
 	CreadoEn          time.Time
 	Movimientos       []Movimiento
 }

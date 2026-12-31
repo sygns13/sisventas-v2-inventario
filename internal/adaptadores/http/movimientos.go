@@ -169,7 +169,7 @@ func responderDocumento(w http.ResponseWriter, r *http.Request) func(dominio.Doc
 		}
 		v := aplicacion.VistaDocumento(d)
 		res := documentoJSON{
-			ID: v.ID, Tipo: v.Tipo, EstablecimientoID: v.EstablecimientoID, MotivoCodigo: v.MotivoCodigo, Motivo: v.Motivo,
+			ID: v.ID, Tipo: v.Tipo, EstablecimientoID: v.EstablecimientoID, MotivoCodigo: d.MotivoCodigo, Motivo: v.Motivo,
 			EsConteoInicial: v.EsConteoInicial, CreadoEn: v.CreadoEn, Movimientos: make([]movimientoResp, 0, len(v.Movimientos)),
 		}
 		for _, m := range v.Movimientos {

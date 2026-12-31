@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -21,11 +22,13 @@ import (
 
 	"github.com/sygns13/sisventas-v2-libs-go/auth"
 	authkit "github.com/sygns13/sisventas-v2-libs-go/auth/testkit"
+	"github.com/sygns13/sisventas-v2-libs-go/eventos"
 	"github.com/sygns13/sisventas-v2-libs-go/httpx"
 	"github.com/sygns13/sisventas-v2-libs-go/idem"
 	"github.com/sygns13/sisventas-v2-libs-go/testkit"
 
 	httpapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/http"
+	natsapi "github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/nats"
 	"github.com/sygns13/sisventas-v2-inventario/internal/adaptadores/pg"
 	"github.com/sygns13/sisventas-v2-inventario/internal/aplicacion"
 	"github.com/sygns13/sisventas-v2-inventario/internal/contratos"
@@ -34,9 +37,11 @@ import (
 
 type api struct {
 	entorno
-	idp   *authkit.IdP
-	h     http.Handler
-	relay *pgxpool.Pool
+	idp    *authkit.IdP
+	h      http.Handler
+	relay  *pgxpool.Pool
+	svc    *aplicacion.Servicio
+	ventas eventos.Handler
 }
 
 // nuevaAPI levanta una BD migrada con las réplicas de ambos tenants (ver
@@ -47,7 +52,16 @@ func nuevaAPI(t *testing.T) *api {
 		t.Skip("integración: requiere Docker")
 	}
 	t.Parallel()
+	return montarAPI(t)
+}
+
+// montarAPI: como nuevaAPI, sin t.Parallel (las pruebas que miden o que
+// llenan el pool corren solas).
+func montarAPI(t *testing.T) *api {
+	t.Helper()
 	a := &api{entorno: nuevoEntorno(t), idp: authkit.NuevoIdP(t)}
+	a.svc = aplicacion.NuevoServicio(pg.NuevoRepositorio(a.app), 2*time.Minute)
+	a.ventas = natsapi.Ventas(a.svc)
 	a.relay = testkit.Pool(t, a.bd.Relay)
 	cfg := a.idp.Config()
 	cfg.Politica = permisos.Politica()
@@ -58,7 +72,7 @@ func nuevaAPI(t *testing.T) *api {
 	a.h = httpx.Handler(httpx.Config{}, httpapi.Rutas(httpapi.Opciones{
 		Autenticacion: auth.HTTPMiddleware(v),
 		Idempotencia:  idem.Middleware(a.app, idem.Opciones{}),
-		Inventario:    aplicacion.NuevoServicio(pg.NuevoRepositorio(a.app)),
+		Inventario:    a.svc,
 	}))
 	val, err := contratos.NuevoValidador("../../contratos/eventos")
 	if err != nil {
@@ -290,15 +304,34 @@ func (a *api) nombres(t *testing.T, n int) string {
 }
 
 // cuadrar: por cada existencia, la suma del kardex es el físico, el último
-// saldo también, y con lotes el físico es la suma de sus lotes (INV-R3).
+// saldo también, y con lotes el físico es la suma de sus lotes (INV-R3). Un
+// FALTANTE_VENTA no mueve el físico (R608).
 func (a *api) cuadrar(t *testing.T) {
 	t.Helper()
 	if s := a.ver(t, `SELECT e.producto_id || ': físico ' || e.fisico || ', kardex ' || COALESCE(k.suma, 0) || ', último saldo ' || COALESCE(k.ultimo, 0) || ', lotes ' || COALESCE(l.suma::text, '-')
 		FROM existencias e
 		LEFT JOIN LATERAL (SELECT sum(cantidad_base) AS suma, (array_agg(saldo_base ORDER BY registrado_en DESC, id DESC))[1] AS ultimo
-		                     FROM movimientos m WHERE m.producto_id = e.producto_id AND m.establecimiento_id = e.establecimiento_id) k ON true
+		                     FROM movimientos m WHERE m.producto_id = e.producto_id AND m.establecimiento_id = e.establecimiento_id AND m.tipo <> 'FALTANTE_VENTA') k ON true
 		LEFT JOIN LATERAL (SELECT sum(fisico) AS suma FROM lotes l WHERE l.producto_id = e.producto_id AND l.establecimiento_id = e.establecimiento_id) l ON true
 		WHERE COALESCE(k.suma, 0) <> e.fisico OR COALESCE(k.ultimo, 0) <> e.fisico OR l.suma <> e.fisico`); s != "" {
 		t.Errorf("el kardex no cuadra: %s", s)
+	}
+}
+
+// cuadrarVentas: además, lo reservado de cada existencia y de cada lote es lo
+// de las reservas vigentes.
+func (a *api) cuadrarVentas(t *testing.T) {
+	t.Helper()
+	a.cuadrar(t)
+	if s := a.ver(t, `SELECT e.producto_id || ': reservado ' || e.reservado || ', reservas ' || COALESCE(r.suma, 0) || ', lotes ' || COALESCE(l.suma::text, '-')
+		FROM existencias e
+		LEFT JOIN LATERAL (SELECT sum(x.cantidad_base) AS suma FROM reserva_lineas x JOIN reservas v ON v.id = x.reserva_id AND v.estado = 'VIGENTE'
+		                    WHERE x.producto_id = e.producto_id AND x.establecimiento_id = e.establecimiento_id) r ON true
+		LEFT JOIN LATERAL (SELECT sum(reservado) AS suma FROM lotes l WHERE l.producto_id = e.producto_id AND l.establecimiento_id = e.establecimiento_id) l ON true
+		WHERE COALESCE(r.suma, 0) <> e.reservado OR l.suma <> e.reservado
+		UNION ALL
+		SELECT 'lote ' || l.codigo || ': reservado ' || l.reservado FROM lotes l
+		 WHERE l.reservado <> COALESCE((SELECT sum(x.cantidad_base) FROM reserva_lineas x JOIN reservas v ON v.id = x.reserva_id AND v.estado = 'VIGENTE' WHERE x.lote_id = l.id), 0)`); s != "" {
+		t.Errorf("lo reservado no cuadra: %s", s)
 	}
 }

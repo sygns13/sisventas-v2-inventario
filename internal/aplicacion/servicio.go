@@ -3,6 +3,7 @@ package aplicacion
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -12,13 +13,15 @@ import (
 // Servicio implementa los casos de uso de Inventario. El tenant sale siempre
 // del contexto (token): lo aplica Repositorio.EnTx. actor es el sub del token.
 type Servicio struct {
-	repo    Repositorio
-	nuevoID func() (uuid.UUID, error)
+	repo       Repositorio
+	reservaTTL time.Duration
+	nuevoID    func() (uuid.UUID, error)
 }
 
-// NuevoServicio crea el servicio.
-func NuevoServicio(repo Repositorio) *Servicio {
-	return &Servicio{repo: repo, nuevoID: uuid.NewV7}
+// NuevoServicio crea el servicio. reservaTTL: cuánto espera una reserva la
+// confirmación de su venta (INV-R5).
+func NuevoServicio(repo Repositorio, reservaTTL time.Duration) *Servicio {
+	return &Servicio{repo: repo, reservaTTL: reservaTTL, nuevoID: uuid.NewV7}
 }
 
 func (s *Servicio) id() (uuid.UUID, error) {

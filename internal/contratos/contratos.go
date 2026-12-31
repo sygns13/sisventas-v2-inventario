@@ -2,7 +2,7 @@
 // repo contratos, con un manifiesto SHA-256 cada una (R180). Así las pruebas
 // corren también en la CI del servicio, donde no está ese repo.
 //
-//   - Eventos: los de Catálogo y Organización que se consumen (esquema y
+//   - Eventos: los de Catálogo, Organización y Ventas que se consumen (esquema y
 //     ejemplo; las pruebas pasan los ejemplos por los consumidores) y el
 //     esquema de los que se publican, en contratos/eventos/. Las pruebas de
 //     integración validan el outbox contra ellos (Validador).
@@ -45,6 +45,7 @@ var Eventos = Copia{
 	Nombre: "eventos", Sync: "task contratos:sync", Sufijo: ".json",
 	Incluir: []string{
 		"_comun/", "_tipos/catalogo.v1.schema.json", "_tipos/organizacion.v1.schema.json", "_tipos/inventario.v1.schema.json",
+		"_tipos/ventas.v1.schema.json",
 		"catalogo/ProductoRegistrado.v1.schema.json", "catalogo/ejemplos/ProductoRegistrado.v1.json",
 		"catalogo/ProductoActualizado.v1.schema.json", "catalogo/ejemplos/ProductoActualizado.v1.json",
 		"catalogo/ProductoDadoDeBaja.v1.schema.json", "catalogo/ejemplos/ProductoDadoDeBaja.v1.json",
@@ -54,6 +55,12 @@ var Eventos = Copia{
 		"organizacion/OrganizacionSnapshot.v1.schema.json", "organizacion/ejemplos/OrganizacionSnapshot.v1.json",
 		"inventario/MovimientoInventarioRegistrado.v1.schema.json", "inventario/StockActualizado.v1.schema.json",
 		"inventario/StockBajoMinimo.v1.schema.json", "inventario/LoteActualizado.v1.schema.json",
+		"inventario/StockReservado.v1.schema.json", "inventario/StockInsuficiente.v1.schema.json",
+		"inventario/ReservaLiberada.v1.schema.json", "inventario/StockDescontado.v1.schema.json",
+		"inventario/DescuadreInventario.v1.schema.json",
+		"ventas/VentaPorConfirmar.v1.schema.json", "ventas/ejemplos/VentaPorConfirmar.v1.json",
+		"ventas/VentaConfirmada.v1.schema.json", "ventas/ejemplos/VentaConfirmada.v1.json",
+		"ventas/VentaAnulada.v1.schema.json", "ventas/ejemplos/VentaAnulada.v1.json",
 	},
 }
 
@@ -222,13 +229,14 @@ func NuevoValidador(dir string) (*Validador, error) {
 }
 
 // Validar valida el sobre JSON de un evento contra el esquema de su type
-// (pe.sisventas.inventario.<Evento>.v<N> → inventario/<Evento>.v<N>.schema.json).
+// (pe.sisventas.<contexto>.<Evento>.v<N> →
+// <contexto>/<Evento>.v<N>.schema.json).
 func (v *Validador) Validar(tipo string, sobre []byte) error {
 	partes := strings.Split(tipo, ".")
-	if len(partes) != 5 || partes[0] != "pe" || partes[1] != "sisventas" || partes[2] != "inventario" {
-		return fmt.Errorf("contratos: type %q no es de inventario", tipo)
+	if len(partes) != 5 || partes[0] != "pe" || partes[1] != "sisventas" {
+		return fmt.Errorf("contratos: type %q inválido", tipo)
 	}
-	abs, err := filepath.Abs(filepath.Join(v.dir, "inventario", partes[3]+"."+partes[4]+".schema.json"))
+	abs, err := filepath.Abs(filepath.Join(v.dir, partes[2], partes[3]+"."+partes[4]+".schema.json"))
 	if err != nil {
 		return err
 	}

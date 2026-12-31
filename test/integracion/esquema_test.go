@@ -49,7 +49,7 @@ var tablasTenant = []tablaTenant{
 	{nombre: "lotes", actualizar: "fisico = 99",
 		sembrar: `INSERT INTO lotes (id, tenant_id, producto_id, establecimiento_id, codigo, fecha_ingreso, fisico, reservado, orden)
 		          VALUES ('{LOT}', '{T}', '{PRO}', '{EST}', 'L-1', '2026-12-01', 10, 4, 1)`},
-	{nombre: "reservas", actualizar: "estado = 'LIBERADA'",
+	{nombre: "reservas", actualizar: "estado = 'LIBERADA', motivo_liberacion = 'ANULADA'",
 		sembrar: `INSERT INTO reservas (id, tenant_id, venta_id, estado, expira_en) VALUES ('{RES}', '{T}', '{VEN}', 'VIGENTE', now())`},
 	{nombre: "reserva_lineas", actualizar: "cantidad_base = 9",
 		sembrar: `INSERT INTO reserva_lineas (reserva_id, tenant_id, linea_id, producto_id, establecimiento_id, cantidad_base)
@@ -305,7 +305,10 @@ func TestRestricciones(t *testing.T) {
 	        VALUES (gen_random_uuid(), '{T}', %s, 'RETIRO', '{PRO}', '{EST}', %s)`
 	for _, c := range []struct{ nombre, sql, codigo string }{
 		{"código de lote repetido (mayúsculas)", fmt.Sprintf(lote, `'{EST}', 'l-1'`), datos.CodigoUnico},
-		{"dos reservas de una venta", `INSERT INTO reservas (id, tenant_id, venta_id, estado, expira_en) VALUES (gen_random_uuid(), '{T}', '{VEN}', 'VIGENTE', now())`, datos.CodigoUnico},
+		{"liberada sin motivo", `UPDATE reservas SET estado = 'LIBERADA'`, codCheck},
+		{"motivo sin liberar", `UPDATE reservas SET motivo_liberacion = 'EXPIRADA'`, codCheck},
+		{"número sin referencia", `UPDATE documentos_movimiento SET referencia_numero = 'F001-1'`, codCheck},
+		{"dos reservas sin liberar de una venta", `INSERT INTO reservas (id, tenant_id, venta_id, estado, expira_en) VALUES (gen_random_uuid(), '{T}', '{VEN}', 'VIGENTE', now())`, datos.CodigoUnico},
 		{"línea sin lote repetida", fmt.Sprintf(linea, `'{RES}'`, `NULL, 1`), datos.CodigoUnico},
 		{"línea con cantidad 0", fmt.Sprintf(linea, `'{RES}'`, `'{LOT}', 0`), codCheck},
 		{"reserva de otra empresa", fmt.Sprintf(linea, `'`+id(tB, "RES")+`'`, `'{LOT}', 1`), codFK},

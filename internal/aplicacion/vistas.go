@@ -14,6 +14,11 @@ const (
 	TipoStockActualizado     = "pe.sisventas.inventario.StockActualizado.v1"
 	TipoStockBajoMinimo      = "pe.sisventas.inventario.StockBajoMinimo.v1"
 	TipoLoteActualizado      = "pe.sisventas.inventario.LoteActualizado.v1"
+	TipoStockReservado       = "pe.sisventas.inventario.StockReservado.v1"
+	TipoStockInsuficiente    = "pe.sisventas.inventario.StockInsuficiente.v1"
+	TipoReservaLiberada      = "pe.sisventas.inventario.ReservaLiberada.v1"
+	TipoStockDescontado      = "pe.sisventas.inventario.StockDescontado.v1"
+	TipoDescuadre            = "pe.sisventas.inventario.DescuadreInventario.v1"
 )
 
 // DocumentoVista = DocumentoMovimiento de _tipos/inventario.
@@ -22,13 +27,20 @@ type DocumentoVista struct {
 	Tipo                     string            `json:"tipo"`
 	EstablecimientoID        uuid.UUID         `json:"establecimientoId"`
 	EstablecimientoDestinoID *uuid.UUID        `json:"establecimientoDestinoId"`
-	MotivoCodigo             string            `json:"motivoCodigo"`
+	MotivoCodigo             *string           `json:"motivoCodigo"`
 	Motivo                   *string           `json:"motivo"`
-	Referencia               *struct{}         `json:"referencia"` // venta o compra: T4 y T5
+	Referencia               *ReferenciaVista  `json:"referencia"`
 	EsConteoInicial          bool              `json:"esConteoInicial"`
-	CreadoPor                string            `json:"creadoPor"`
+	CreadoPor                *string           `json:"creadoPor"`
 	CreadoEn                 time.Time         `json:"creadoEn"`
 	Movimientos              []MovimientoVista `json:"movimientos"`
+}
+
+// ReferenciaVista: la venta o compra que originó el documento.
+type ReferenciaVista struct {
+	Tipo   string  `json:"tipo"`
+	ID     string  `json:"id"`
+	Numero *string `json:"numero"`
 }
 
 // MovimientoVista = Movimiento de _tipos/inventario.
@@ -89,12 +101,23 @@ func texto(d *dominio.Decimal) *string {
 	return new(d.String())
 }
 
+// opcional: nil si es vacío.
+func opcional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
 // VistaDocumento para el evento.
 func VistaDocumento(d dominio.Documento) DocumentoVista {
 	v := DocumentoVista{
-		ID: d.ID, Tipo: string(d.Tipo), EstablecimientoID: d.EstablecimientoID, MotivoCodigo: d.MotivoCodigo, Motivo: d.Motivo,
-		EsConteoInicial: d.EsConteoInicial, CreadoPor: d.CreadoPor, CreadoEn: d.CreadoEn,
+		ID: d.ID, Tipo: string(d.Tipo), EstablecimientoID: d.EstablecimientoID, MotivoCodigo: opcional(d.MotivoCodigo), Motivo: d.Motivo,
+		EsConteoInicial: d.EsConteoInicial, CreadoPor: opcional(d.CreadoPor), CreadoEn: d.CreadoEn,
 		Movimientos: make([]MovimientoVista, 0, len(d.Movimientos)),
+	}
+	if r := d.Referencia; r != nil {
+		v.Referencia = &ReferenciaVista{Tipo: r.Tipo, ID: r.ID, Numero: opcional(r.Numero)}
 	}
 	for _, m := range d.Movimientos {
 		mv := MovimientoVista{
@@ -126,4 +149,68 @@ func VistaLote(l dominio.Lote) LoteVista {
 		FechaVencimiento: l.FechaVencimiento, Fisico: l.Fisico.String(), Reservado: l.Reservado.String(), Orden: l.Orden,
 		Activo: l.Activo, Version: l.Version,
 	}
+}
+
+// ReservadoVista = data de StockReservado.
+type ReservadoVista struct {
+	VentaID   uuid.UUID             `json:"ventaId"`
+	ReservaID uuid.UUID             `json:"reservaId"`
+	ExpiraEn  time.Time             `json:"expiraEn"`
+	Lineas    []LineaReservadaVista `json:"lineas"`
+}
+
+// LineaReservadaVista = LineaReserva de _tipos/inventario.
+type LineaReservadaVista struct {
+	LineaID           string               `json:"lineaId"`
+	ProductoID        uuid.UUID            `json:"productoId"`
+	EstablecimientoID uuid.UUID            `json:"establecimientoId"`
+	CantidadBase      string               `json:"cantidadBase"`
+	Lotes             []LoteReservadoVista `json:"lotes"`
+}
+
+// LoteReservadoVista: lo que una línea toma de un lote.
+type LoteReservadoVista struct {
+	LoteID       uuid.UUID `json:"loteId"`
+	CantidadBase string    `json:"cantidadBase"`
+}
+
+// InsuficienteVista = data de StockInsuficiente y de DescuadreInventario.
+type InsuficienteVista struct {
+	VentaID uuid.UUID            `json:"ventaId"`
+	Lineas  []LineaFaltanteVista `json:"lineas"`
+}
+
+// LineaFaltanteVista = LineaFaltante de _tipos/inventario.
+type LineaFaltanteVista struct {
+	LineaID           string     `json:"lineaId"`
+	ProductoID        uuid.UUID  `json:"productoId"`
+	EstablecimientoID uuid.UUID  `json:"establecimientoId"`
+	LoteID            *uuid.UUID `json:"loteId"`
+	Solicitado        string     `json:"solicitado"`
+	Disponible        string     `json:"disponible"`
+}
+
+// LiberadaVista = data de ReservaLiberada.
+type LiberadaVista struct {
+	VentaID   uuid.UUID `json:"ventaId"`
+	ReservaID uuid.UUID `json:"reservaId"`
+	Motivo    string    `json:"motivo"`
+}
+
+// DescontadoVista = data de StockDescontado. ReservaID nil: se descontó sin
+// reserva vigente.
+type DescontadoVista struct {
+	VentaID   uuid.UUID              `json:"ventaId"`
+	ReservaID *uuid.UUID             `json:"reservaId"`
+	Lineas    []LineaDescontadaVista `json:"lineas"`
+}
+
+// LineaDescontadaVista = LineaDescontada de _tipos/inventario.
+type LineaDescontadaVista struct {
+	LineaID           string     `json:"lineaId"`
+	ProductoID        uuid.UUID  `json:"productoId"`
+	EstablecimientoID uuid.UUID  `json:"establecimientoId"`
+	LoteID            *uuid.UUID `json:"loteId"`
+	CantidadBase      string     `json:"cantidadBase"`
+	CostoUnitario     *string    `json:"costoUnitario"`
 }

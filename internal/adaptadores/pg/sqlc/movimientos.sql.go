@@ -152,8 +152,8 @@ func (q *Queries) ExistenciasParaActualizar(ctx context.Context, arg Existencias
 
 const guardarExistencias = `-- name: GuardarExistencias :execrows
 UPDATE existencias AS d
-   SET fisico = e.fisico, costo_promedio = e.costo_promedio, version = e.version, actualizado_en = now()
-  FROM jsonb_to_recordset($1::jsonb) AS e(producto_id uuid, establecimiento_id uuid, fisico numeric,
+   SET fisico = e.fisico, reservado = e.reservado, costo_promedio = e.costo_promedio, version = e.version, actualizado_en = now()
+  FROM jsonb_to_recordset($1::jsonb) AS e(producto_id uuid, establecimiento_id uuid, fisico numeric, reservado numeric,
        costo_promedio numeric, version bigint)
  WHERE d.producto_id = e.producto_id AND d.establecimiento_id = e.establecimiento_id
 `
@@ -168,14 +168,13 @@ func (q *Queries) GuardarExistencias(ctx context.Context, existencias []byte) (i
 
 const guardarLotes = `-- name: GuardarLotes :execrows
 UPDATE lotes AS d
-   SET codigo = l.codigo, fecha_vencimiento = l.fecha_vencimiento, fisico = l.fisico, orden = l.orden, activo = l.activo,
-       version = l.version
-  FROM jsonb_to_recordset($1::jsonb) AS l(id uuid, codigo text, fecha_vencimiento date, fisico numeric, orden integer,
-       activo boolean, version integer)
+   SET codigo = l.codigo, fecha_vencimiento = l.fecha_vencimiento, fisico = l.fisico, reservado = l.reservado, orden = l.orden,
+       activo = l.activo, version = l.version
+  FROM jsonb_to_recordset($1::jsonb) AS l(id uuid, codigo text, fecha_vencimiento date, fisico numeric, reservado numeric,
+       orden integer, activo boolean, version integer)
  WHERE d.id = l.id
 `
 
-// El reservado no se toca: es de la saga de venta (T4).
 func (q *Queries) GuardarLotes(ctx context.Context, lotes []byte) (int64, error) {
 	result, err := q.db.Exec(ctx, guardarLotes, lotes)
 	if err != nil {
@@ -185,8 +184,10 @@ func (q *Queries) GuardarLotes(ctx context.Context, lotes []byte) (int64, error)
 }
 
 const insertarDocumento = `-- name: InsertarDocumento :exec
-INSERT INTO documentos_movimiento (id, tenant_id, tipo, establecimiento_id, motivo_codigo, motivo, es_conteo_inicial, creado_por, creado_en)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO documentos_movimiento (id, tenant_id, tipo, establecimiento_id, motivo_codigo, motivo, referencia_tipo, referencia_id,
+       referencia_numero, es_conteo_inicial, creado_por, creado_en)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+       $9, $10, $11, $12)
 `
 
 type InsertarDocumentoParams struct {
@@ -196,6 +197,9 @@ type InsertarDocumentoParams struct {
 	EstablecimientoID uuid.UUID
 	MotivoCodigo      pgtype.Text
 	Motivo            pgtype.Text
+	ReferenciaTipo    pgtype.Text
+	ReferenciaID      pgtype.Text
+	ReferenciaNumero  pgtype.Text
 	EsConteoInicial   bool
 	CreadoPor         pgtype.Text
 	CreadoEn          time.Time
@@ -209,6 +213,9 @@ func (q *Queries) InsertarDocumento(ctx context.Context, arg InsertarDocumentoPa
 		arg.EstablecimientoID,
 		arg.MotivoCodigo,
 		arg.Motivo,
+		arg.ReferenciaTipo,
+		arg.ReferenciaID,
+		arg.ReferenciaNumero,
 		arg.EsConteoInicial,
 		arg.CreadoPor,
 		arg.CreadoEn,

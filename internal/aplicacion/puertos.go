@@ -59,10 +59,28 @@ type Tx interface {
 
 	InsertarLotes(ctx context.Context, ls []dominio.Lote) error
 	GuardarLotes(ctx context.Context, ls []dominio.Lote) error
-	// GuardarExistencias escribe físico, costo promedio y versión.
+	// GuardarExistencias escribe físico, reservado, costo promedio y versión.
 	GuardarExistencias(ctx context.Context, es []dominio.Existencia) error
 	// InsertarDocumento con sus movimientos.
 	InsertarDocumento(ctx context.Context, d dominio.Documento) error
+
+	// UltimaReserva de la venta con sus líneas, bloqueada; nil si no tiene.
+	// Serializa todo lo que se haga con esa venta hasta el fin de la transacción.
+	UltimaReserva(ctx context.Context, venta uuid.UUID) (*dominio.Reserva, error)
+	// ReservaVencida bloquea la reserva si sigue vigente y vencía a esa hora; nil
+	// si no, o si otra transacción la tiene.
+	ReservaVencida(ctx context.Context, id uuid.UUID, hasta time.Time) (*dominio.Reserva, error)
+	// InsertarReserva con sus líneas.
+	InsertarReserva(ctx context.Context, r dominio.Reserva) error
+	// CerrarReserva pasa una reserva VIGENTE a r.Estado y r.Motivo.
+	CerrarReserva(ctx context.Context, r dominio.Reserva) error
+	// DocumentosDeVenta: el de su salida y el de su reversión, si existen, sin
+	// movimientos.
+	DocumentosDeVenta(ctx context.Context, venta uuid.UUID) (map[dominio.TipoDocumento]dominio.Documento, error)
+	// SalidasDeVenta: los movimientos SALIDA_VENTA de un documento.
+	SalidasDeVenta(ctx context.Context, d dominio.Documento) ([]dominio.Movimiento, error)
+	// OmitirEvento lo registra para la auditoría (H-INV-09).
+	OmitirEvento(ctx context.Context, e EventoRecibido) error
 
 	// Publicar encola los eventos en el outbox, en orden (ADR-015).
 	Publicar(ctx context.Context, evs ...Evento) error
@@ -72,6 +90,12 @@ type Tx interface {
 type CodigoLote struct {
 	ProductoID uuid.UUID `json:"producto_id"`
 	Codigo     string    `json:"codigo"`
+}
+
+// EventoRecibido identifica un evento de otro servicio.
+type EventoRecibido struct {
+	ID   uuid.UUID
+	Tipo string
 }
 
 // Evento para el outbox: Data es el estado completo del agregado.

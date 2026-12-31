@@ -59,11 +59,7 @@ func (r *Repositorio) EnTx(ctx context.Context, fn func(tx aplicacion.Tx) error)
 		err := datos.InTenantTx(ctx, r.pool, func(tx pgx.Tx) error {
 			return fn(&txPG{tx: tx, q: sqlc.New(tx), tenant: tid})
 		})
-		if !datos.EsCodigo(err, codSerializacion) && !datos.EsCodigo(err, codDeadlock) {
-			return err
-		}
-		mDeadlocks.Add(ctx, 1)
-		if intento == maxIntentos {
+		if !conflicto(ctx, err) || intento == maxIntentos {
 			return err
 		}
 		select {
@@ -73,6 +69,24 @@ func (r *Repositorio) EnTx(ctx context.Context, fn func(tx aplicacion.Tx) error)
 		}
 		espera *= 2
 	}
+}
+
+// conflicto: deadlock o serialización; los cuenta.
+func conflicto(ctx context.Context, err error) bool {
+	if !datos.EsCodigo(err, codSerializacion) && !datos.EsCodigo(err, codDeadlock) {
+		return false
+	}
+	mDeadlocks.Add(ctx, 1)
+	return true
+}
+
+// EnTxDeEvento corre fn en la transacción en la que se procesa un evento
+// (eventos.Consume: inbox + efecto + outbox). No la repite: ante un conflicto
+// el evento se vuelve a entregar.
+func EnTxDeEvento(ctx context.Context, tx pgx.Tx, tid uuid.UUID, fn func(tx aplicacion.Tx) error) error {
+	err := fn(&txPG{tx: tx, q: sqlc.New(tx), tenant: tid})
+	conflicto(ctx, err)
+	return err
 }
 
 type txPG struct {
@@ -231,7 +245,7 @@ func filasLote(ls []dominio.Lote) ([]byte, error) {
 	for _, l := range ls {
 		fs = append(fs, filaLote{
 			ID: l.ID, ProductoID: l.ProductoID, EstablecimientoID: l.EstablecimientoID, Codigo: l.Codigo, FechaIngreso: l.FechaIngreso,
-			FechaVencimiento: l.FechaVencimiento, Fisico: l.Fisico.String(), Orden: l.Orden, Activo: l.Activo, Version: l.Version,
+			FechaVencimiento: l.FechaVencimiento, Fisico: l.Fisico.String(), Reservado: l.Reservado.String(), Orden: l.Orden, Activo: l.Activo, Version: l.Version,
 		})
 	}
 	return json.Marshal(fs)
@@ -257,7 +271,7 @@ func (t *txPG) GuardarExistencias(ctx context.Context, es []dominio.Existencia) 
 	fs := make([]filaExistencia, 0, len(es))
 	for _, e := range es {
 		fs = append(fs, filaExistencia{
-			ProductoID: e.ProductoID, EstablecimientoID: e.EstablecimientoID, Fisico: e.Fisico.String(),
+			ProductoID: e.ProductoID, EstablecimientoID: e.EstablecimientoID, Fisico: e.Fisico.String(), Reservado: e.Reservado.String(),
 			CostoPromedio: decimal(e.CostoPromedio), Version: e.Version,
 		})
 	}
@@ -269,10 +283,14 @@ func (t *txPG) GuardarExistencias(ctx context.Context, es []dominio.Existencia) 
 }
 
 func (t *txPG) InsertarDocumento(ctx context.Context, d dominio.Documento) error {
-	err := t.q.InsertarDocumento(ctx, sqlc.InsertarDocumentoParams{
-		ID: d.ID, TenantID: t.tenant, Tipo: string(d.Tipo), EstablecimientoID: d.EstablecimientoID, MotivoCodigo: texto(d.MotivoCodigo),
-		Motivo: aTexto(d.Motivo), EsConteoInicial: d.EsConteoInicial, CreadoPor: texto(d.CreadoPor), CreadoEn: d.CreadoEn,
-	})
+	p := sqlc.InsertarDocumentoParams{
+		ID: d.ID, TenantID: t.tenant, Tipo: string(d.Tipo), EstablecimientoID: d.EstablecimientoID, MotivoCodigo: oNulo(d.MotivoCodigo),
+		Motivo: aTexto(d.Motivo), EsConteoInicial: d.EsConteoInicial, CreadoPor: oNulo(d.CreadoPor), CreadoEn: d.CreadoEn,
+	}
+	if r := d.Referencia; r != nil {
+		p.ReferenciaTipo, p.ReferenciaID, p.ReferenciaNumero = texto(r.Tipo), texto(r.ID), oNulo(r.Numero)
+	}
+	err := t.q.InsertarDocumento(ctx, p)
 	if err != nil || len(d.Movimientos) == 0 {
 		return err
 	}

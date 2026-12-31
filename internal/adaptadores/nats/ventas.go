@@ -137,10 +137,12 @@ func Ventas(svc *aplicacion.Servicio) eventos.Handler {
 				descuadre, err = svc.ConfirmarVenta(ctx, tx, recibido, v)
 				return err
 			})
-			if err == nil && descuadre {
-				mDescuadres.Add(ctx, 1)
-				slog.ErrorContext(ctx, "venta confirmada sin stock suficiente",
-					slog.String("venta_id", v.ID.String()), slog.String("comprobante", v.Comprobante))
+			if err == nil && descuadre { // si el commit falla, el evento vuelve: se cuenta una vez
+				eventos.TrasCommit(ctx, func() {
+					mDescuadres.Add(ctx, 1)
+					slog.ErrorContext(ctx, "venta confirmada sin stock suficiente",
+						slog.String("venta_id", v.ID.String()), slog.String("comprobante", v.Comprobante))
+				})
 			}
 			return definitivo(err)
 		}

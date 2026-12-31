@@ -42,6 +42,25 @@ func (v Venta) productos() []uuid.UUID {
 	return ids
 }
 
+// coincide: la reserva es de estas mismas líneas (producto, establecimiento y
+// cantidad en unidad base).
+func (v Venta) coincide(r dominio.Reserva) bool {
+	type linea struct {
+		producto, establecimiento uuid.UUID
+		base                      dominio.Decimal
+	}
+	reservadas := make(map[string]linea, len(v.Lineas))
+	for _, l := range r.Lineas { // una por lote
+		reservadas[l.LineaID] = linea{l.ProductoID, l.EstablecimientoID, reservadas[l.LineaID].base + l.Cantidad}
+	}
+	for _, l := range v.Lineas {
+		if reservadas[l.ID] != (linea{l.ProductoID, v.EstablecimientoID, l.Base}) {
+			return false
+		}
+	}
+	return len(reservadas) == len(v.Lineas)
+}
+
 // seControla: solo con el inventario ACTIVO se atienden las ventas. En otro
 // estado el evento queda registrado como omitido (H-INV-09, R611).
 func (s *Servicio) seControla(ctx context.Context, tx Tx, ev EventoRecibido) (bool, error) {
@@ -53,8 +72,8 @@ func (s *Servicio) seControla(ctx context.Context, tx Tx, ev EventoRecibido) (bo
 }
 
 // ReservarVenta atiende VentaPorConfirmar: reserva todas las líneas o ninguna.
-// Repetido con la reserva vigente la vuelve a publicar; si venció, reserva
-// otra vez (R607).
+// Repetido con la reserva vigente la vuelve a publicar; si venció (R607) o la
+// venta cambió de líneas (R617), la reemplaza por otra.
 func (s *Servicio) ReservarVenta(ctx context.Context, tx Tx, ev EventoRecibido, v Venta) error {
 	if ok, err := s.seControla(ctx, tx, ev); !ok {
 		return err
@@ -63,6 +82,7 @@ func (s *Servicio) ReservarVenta(ctx context.Context, tx Tx, ev EventoRecibido, 
 	if err != nil {
 		return err
 	}
+	var previa *dominio.Reserva // vigente, pero ya no sirve: la reemplaza la nueva
 	if r != nil {
 		switch {
 		case r.Estado == dominio.ReservaConsumida || r.Motivo == dominio.Anulada:
@@ -72,19 +92,20 @@ func (s *Servicio) ReservarVenta(ctx context.Context, tx Tx, ev EventoRecibido, 
 			if err != nil {
 				return err
 			}
-			if r.ExpiraEn.After(ahora) {
+			if r.ExpiraEn.After(ahora) && v.coincide(*r) {
 				return tx.Publicar(ctx, eventoReservado(*r))
 			}
-			// Vencida y el job aún no la libera.
-			if err := s.liberar(ctx, tx, *r, dominio.Expirada); err != nil {
+			// Vencida y el job aún no la libera, o de otras líneas (R617).
+			if previa, err = s.delEstablecimiento(ctx, tx, *r, v); err != nil {
 				return err
 			}
 		}
 	}
-	h, err := s.hojaVenta(ctx, tx, dominio.Documento{EstablecimientoID: v.EstablecimientoID}, v)
+	h, err := s.hojaVenta(ctx, tx, dominio.Documento{EstablecimientoID: v.EstablecimientoID}, v, previa)
 	if err != nil {
 		return err
 	}
+	tocadas, lotesTocados := len(h.tocadas), len(h.lotesTocados)
 	nueva := dominio.Reserva{VentaID: v.ID, Estado: dominio.ReservaVigente, CreadoEn: h.doc.CreadoEn, ExpiraEn: h.doc.CreadoEn.Add(s.reservaTTL)}
 	if nueva.ID, err = s.id(); err != nil {
 		return err
@@ -105,26 +126,43 @@ func (s *Servicio) ReservarVenta(ctx context.Context, tx Tx, ev EventoRecibido, 
 			nueva.Lineas = append(nueva.Lineas, lr)
 		}
 	}
-	if len(faltan) > 0 { // nada de lo anterior se escribió
-		return tx.Publicar(ctx, Evento{Tipo: TipoStockInsuficiente, Agregado: v.ID, Version: 1, Data: InsuficienteVista{VentaID: v.ID, Lineas: faltan}})
-	}
-	if len(nueva.Lineas) > maxMovimientos { // su salida no cabría en un evento
+	if len(faltan) > 0 { // se deshace lo tomado; solo queda soltar la previa
+		for _, l := range nueva.Lineas {
+			h.reservar(l.ProductoID, h.loteDe(l), -l.Cantidad)
+		}
+		h.tocadas, h.lotesTocados = h.tocadas[:tocadas], h.lotesTocados[:lotesTocados]
+	} else if len(nueva.Lineas) > maxMovimientos { // su salida no cabría en un evento
 		return dominio.Validacion("lineas", fmt.Sprintf("La venta toma más de %d lotes.", maxMovimientos))
 	}
 	existencias, lotes, err := h.guardarSaldos(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if err := tx.InsertarReserva(ctx, nueva); err != nil {
-		return err
+	var evs []Evento
+	if previa != nil {
+		ev, err := cerrarLiberada(ctx, tx, *previa, dominio.Expirada)
+		if err != nil {
+			return err
+		}
+		evs = append(evs, ev)
 	}
-	return publicar(ctx, tx, append([]Evento{eventoReservado(nueva)}, h.eventosSaldos(existencias, lotes)...))
+	if len(faltan) > 0 {
+		evs = append(evs, Evento{Tipo: TipoStockInsuficiente, Agregado: v.ID, Version: 1, Data: InsuficienteVista{VentaID: v.ID, Lineas: faltan}})
+	} else {
+		if err := tx.InsertarReserva(ctx, nueva); err != nil {
+			return err
+		}
+		evs = append(evs, eventoReservado(nueva))
+	}
+	return publicar(ctx, tx, append(evs, h.eventosSaldos(existencias, lotes)...))
 }
 
 // ConfirmarVenta atiende VentaConfirmada: la reserva pasa a salida. Sin una
 // vigente (venció, o Ventas confirmó sin reservar) descuenta del disponible
 // actual lo que haya, y lo que falte queda registrado (R605, R608, R612);
-// entonces devuelve descuadre = true.
+// entonces devuelve descuadre = true. Si la reserva es de otras líneas, manda
+// lo confirmado: la suelta y descuenta igual, contando con lo que retenía
+// (R618).
 func (s *Servicio) ConfirmarVenta(ctx context.Context, tx Tx, ev EventoRecibido, v Venta) (descuadre bool, err error) {
 	if ok, err := s.seControla(ctx, tx, ev); !ok {
 		return false, err
@@ -142,20 +180,28 @@ func (s *Servicio) ConfirmarVenta(ctx context.Context, tx Tx, ev EventoRecibido,
 	}
 	doc.Referencia = &dominio.Referencia{Tipo: dominio.ReferenciaVenta, ID: v.ID.String(), Numero: v.Comprobante}
 
+	var vigente *dominio.Reserva
+	if r != nil && r.Estado == dominio.ReservaVigente {
+		if vigente, err = s.delEstablecimiento(ctx, tx, *r, v); err != nil {
+			return false, err
+		}
+	}
 	var h *hoja
 	var faltan []LineaFaltanteVista
 	descontado := DescontadoVista{VentaID: v.ID, Lineas: []LineaDescontadaVista{}}
-	if r != nil && r.Estado == dominio.ReservaVigente {
-		descontado.ReservaID = &r.ID
-		if h, err = s.consumir(ctx, tx, doc, v, *r, &descontado); err != nil {
-			return false, err
-		}
-		r.Estado = dominio.ReservaConsumida
-		err = tx.CerrarReserva(ctx, *r)
+	if vigente != nil && v.coincide(*vigente) {
+		h, err = s.consumir(ctx, tx, doc, v, *vigente, &descontado)
 	} else {
-		if h, faltan, err = s.descontar(ctx, tx, doc, v, &descontado); err != nil {
-			return false, err
-		}
+		h, faltan, err = s.descontar(ctx, tx, doc, v, vigente, &descontado)
+	}
+	if err != nil {
+		return false, err
+	}
+	if vigente != nil {
+		descontado.ReservaID = &vigente.ID
+		vigente.Estado = dominio.ReservaConsumida
+		err = tx.CerrarReserva(ctx, *vigente)
+	} else {
 		// Deja constancia de que esta venta ya se descontó.
 		err = s.cerrarVenta(ctx, tx, v.ID, dominio.ReservaConsumida, "", h.doc.CreadoEn)
 	}
@@ -201,10 +247,11 @@ func (s *Servicio) consumir(ctx context.Context, tx Tx, doc dominio.Documento, v
 	return h, nil
 }
 
-// descontar sin reserva: lo que haya disponible de cada línea, y un
-// FALTANTE_VENTA por lo que no.
-func (s *Servicio) descontar(ctx context.Context, tx Tx, doc dominio.Documento, v Venta, d *DescontadoVista) (*hoja, []LineaFaltanteVista, error) {
-	h, err := s.hojaVenta(ctx, tx, doc, v)
+// descontar sin una reserva de esas líneas: lo que haya disponible de cada
+// una, con lo que suelta la previa (nil = no hay), y un FALTANTE_VENTA por lo
+// que no.
+func (s *Servicio) descontar(ctx context.Context, tx Tx, doc dominio.Documento, v Venta, previa *dominio.Reserva, d *DescontadoVista) (*hoja, []LineaFaltanteVista, error) {
+	h, err := s.hojaVenta(ctx, tx, doc, v, previa)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -327,20 +374,36 @@ func (s *Servicio) liberar(ctx context.Context, tx Tx, r dominio.Reserva, motivo
 	if err != nil {
 		return err
 	}
-	for _, l := range r.Lineas {
-		h.reservar(l.ProductoID, h.loteDe(l), -l.Cantidad)
-	}
+	h.soltar(r)
 	existencias, lotes, err := h.guardarSaldos(ctx, tx)
 	if err != nil {
 		return err
 	}
-	r.Estado, r.Motivo = dominio.ReservaLiberada, motivo
-	if err := tx.CerrarReserva(ctx, r); err != nil {
+	ev, err := cerrarLiberada(ctx, tx, r, motivo)
+	if err != nil {
 		return err
 	}
-	evs := []Evento{{Tipo: TipoReservaLiberada, Agregado: r.ID, Version: 2,
-		Data: LiberadaVista{VentaID: r.VentaID, ReservaID: r.ID, Motivo: string(motivo)}}}
-	return publicar(ctx, tx, append(evs, h.eventosSaldos(existencias, lotes)...))
+	return publicar(ctx, tx, append([]Evento{ev}, h.eventosSaldos(existencias, lotes)...))
+}
+
+// cerrarLiberada pasa la reserva a LIBERADA y devuelve su evento.
+func cerrarLiberada(ctx context.Context, tx Tx, r dominio.Reserva, motivo dominio.MotivoLiberacion) (Evento, error) {
+	r.Estado, r.Motivo = dominio.ReservaLiberada, motivo
+	return Evento{Tipo: TipoReservaLiberada, Agregado: r.ID, Version: 2,
+		Data: LiberadaVista{VentaID: r.VentaID, ReservaID: r.ID, Motivo: string(motivo)}}, tx.CerrarReserva(ctx, r)
+}
+
+// delEstablecimiento devuelve la reserva vigente si es del establecimiento de
+// la venta: así se suelta en la misma hoja, con un solo orden de bloqueo
+// (INV-NF3). Si es de otro, cuyas existencias son otras, la libera aparte y
+// devuelve nil.
+func (s *Servicio) delEstablecimiento(ctx context.Context, tx Tx, r dominio.Reserva, v Venta) (*dominio.Reserva, error) {
+	for _, l := range r.Lineas {
+		if l.EstablecimientoID != v.EstablecimientoID {
+			return nil, s.liberar(ctx, tx, r, dominio.Expirada)
+		}
+	}
+	return &r, nil
 }
 
 // cerrarVenta deja el estado final de una venta que no tenía reserva vigente
@@ -354,10 +417,17 @@ func (s *Servicio) cerrarVenta(ctx context.Context, tx Tx, venta uuid.UUID, esta
 }
 
 // hojaVenta bloquea las existencias de la venta y los lotes de donde puede
-// salir. Un producto que aún no está en la réplica es un error que se
-// reintenta: sin él no se sabe si trabaja con lotes.
-func (s *Servicio) hojaVenta(ctx context.Context, tx Tx, doc dominio.Documento, v Venta) (*hoja, error) {
-	h, err := s.nuevaHoja(ctx, tx, doc, v.productos())
+// salir, y suelta lo que retenía su reserva previa (nil = no hay), que se
+// bloquea a la vez. Un producto que aún no está en la réplica es un error que
+// se reintenta: sin él no se sabe si trabaja con lotes.
+func (s *Servicio) hojaVenta(ctx context.Context, tx Tx, doc dominio.Documento, v Venta, previa *dominio.Reserva) (*hoja, error) {
+	productos := v.productos()
+	var lotes []uuid.UUID
+	if previa != nil {
+		ps, ls := deReserva(*previa)
+		productos, lotes = append(productos, ps...), ls
+	}
+	h, err := s.nuevaHoja(ctx, tx, doc, productos)
 	if err != nil {
 		return nil, err
 	}
@@ -372,24 +442,44 @@ func (s *Servicio) hojaVenta(ctx context.Context, tx Tx, doc dominio.Documento, 
 			elegir = append(elegir, p.ID)
 		}
 	}
-	return h, h.bloquear(ctx, tx, v.productos(), nil, nil, elegir)
+	if err := h.bloquear(ctx, tx, productos, nil, lotes, elegir); err != nil {
+		return nil, err
+	}
+	if previa != nil {
+		h.soltar(*previa)
+	}
+	return h, nil
 }
 
 // hojaReserva bloquea las existencias y los lotes de una reserva.
 func (s *Servicio) hojaReserva(ctx context.Context, tx Tx, doc dominio.Documento, r dominio.Reserva) (*hoja, error) {
-	var productos, lotes []uuid.UUID
-	for _, l := range r.Lineas {
-		doc.EstablecimientoID = l.EstablecimientoID // el mismo en todas: es el de la venta
-		if productos = append(productos, l.ProductoID); l.LoteID != nil {
-			lotes = append(lotes, *l.LoteID)
-		}
+	if len(r.Lineas) > 0 {
+		doc.EstablecimientoID = r.Lineas[0].EstablecimientoID // el mismo en todas: es el de la venta
 	}
+	productos, lotes := deReserva(r)
 	h, err := s.nuevaHoja(ctx, tx, doc, productos)
 	if err != nil {
 		return nil, err
 	}
 	h.tipo = dominio.SalidaVenta
 	return h, h.bloquear(ctx, tx, productos, nil, lotes, nil)
+}
+
+// deReserva: los productos y los lotes de sus líneas.
+func deReserva(r dominio.Reserva) (productos, lotes []uuid.UUID) {
+	for _, l := range r.Lineas {
+		if productos = append(productos, l.ProductoID); l.LoteID != nil {
+			lotes = append(lotes, *l.LoteID)
+		}
+	}
+	return productos, lotes
+}
+
+// soltar devuelve al disponible lo de una reserva vigente.
+func (h *hoja) soltar(r dominio.Reserva) {
+	for _, l := range r.Lineas {
+		h.reservar(l.ProductoID, h.loteDe(l), -l.Cantidad)
+	}
 }
 
 // loteDe la línea de una reserva: la FK asegura que existe.

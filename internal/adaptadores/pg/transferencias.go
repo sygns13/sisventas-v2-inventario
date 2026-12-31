@@ -56,8 +56,12 @@ func (t *txPG) GuiaParaActualizar(ctx context.Context, transferencia uuid.UUID) 
 	if err != nil {
 		return dominio.Guia{}, err
 	}
+	return deGuia(b)
+}
+
+func deGuia(b []byte) (dominio.Guia, error) {
 	var f filaGuia
-	err = json.Unmarshal(b, &f)
+	err := json.Unmarshal(b, &f)
 	return dominio.Guia{
 		ID: f.GuiaID, Estado: dominio.EstadoGuia(f.Estado), Serie: f.Serie, Numero: f.Numero, Version: f.Version, Traslado: f.DatosTraslado,
 	}, err

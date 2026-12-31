@@ -31,6 +31,27 @@ func (l Lote) Vencido(hoy Fecha) bool {
 	return l.FechaVencimiento != nil && *l.FechaVencimiento < hoy
 }
 
+// SituacionLote según su vencimiento (H-INV-07).
+type SituacionLote string
+
+// Situaciones de un lote. Sin fecha de vencimiento está vigente.
+const (
+	LoteVigente   SituacionLote = "VIGENTE"
+	LotePorVencer SituacionLote = "POR_VENCER"
+	LoteVencido   SituacionLote = "VENCIDO"
+)
+
+// Situacion a esa fecha; dias: con cuántos de anticipación está por vencer.
+func (l Lote) Situacion(hoy Fecha, dias int) SituacionLote {
+	switch {
+	case l.Vencido(hoy):
+		return LoteVencido
+	case l.FechaVencimiento != nil && *l.FechaVencimiento <= hoy.MasDias(dias):
+		return LotePorVencer
+	}
+	return LoteVigente
+}
+
 // DatosLote: lo editable de un lote.
 type DatosLote struct {
 	Codigo           string

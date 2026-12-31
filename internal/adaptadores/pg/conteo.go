@@ -65,13 +65,17 @@ func (t *txPG) EstablecimientosActivosConteo(ctx context.Context) ([]aplicacion.
 func (t *txPG) AvisosConteoInicial(ctx context.Context, establecimientos []uuid.UUID, maximo int32) (avisos []aplicacion.AvisoConteo, total int, err error) {
 	fs, err := t.q.AvisosConteoInicial(ctx, sqlc.AvisosConteoInicialParams{Establecimientos: establecimientos, Maximo: maximo})
 	for _, f := range fs {
-		a := aplicacion.AvisoConteo{EstablecimientoID: f.EstablecimientoID, ProductoID: f.ProductoID, Motivo: aplicacion.MovidoTrasConteo}
-		if f.SinContar {
-			a.Motivo = aplicacion.SinContar
-		}
-		avisos, total = append(avisos, a), int(f.Total)
+		avisos, total = append(avisos, aviso(f.EstablecimientoID, f.ProductoID, f.SinContar)), int(f.Total)
 	}
 	return avisos, total, err
+}
+
+func aviso(establecimiento, producto uuid.UUID, sinContar bool) aplicacion.AvisoConteo {
+	a := aplicacion.AvisoConteo{EstablecimientoID: establecimiento, ProductoID: producto, Motivo: aplicacion.MovidoTrasConteo}
+	if sinContar {
+		a.Motivo = aplicacion.SinContar
+	}
+	return a
 }
 
 func (t *txPG) StockDeVenta(ctx context.Context, venta uuid.UUID) (aplicacion.StockOmitido, error) {

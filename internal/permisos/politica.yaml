@@ -1,10 +1,16 @@
 # Política rol → permisos de inventario (ADR-019; libs-go/auth.Politica).
 # Fuente: matriz aprobada de 02-identidad requirements §5.1 y 07 requirements §5.1 (P-INV-08: leer, todos los roles).
-# Las cuentas de servicio (gRPC interno, design §4.2) se agregan en T8.
+# Cuentas de servicio (gRPC interno, design §4.2): por azp (R121).
 roles:
-  empresa-owner: [inventario:leer, inventario:movimientos]
-  empresa-admin: [inventario:leer, inventario:movimientos]
-  almacenero: [inventario:leer, inventario:movimientos]
+  empresa-owner: [inventario:leer, inventario:costos, inventario:movimientos]
+  empresa-admin: [inventario:leer, inventario:costos, inventario:movimientos]
+  almacenero: [inventario:leer, inventario:costos, inventario:movimientos]
   vendedor: [inventario:leer]
   cajero: [inventario:leer]
-  reportes-lectura: [inventario:leer]
+  reportes-lectura: [inventario:leer, inventario:costos]
+servicios:
+  svc-catalogo: [inventario:producto-resumen]
+  svc-ventas: [inventario:existencias-leer, inventario:snapshots]
+  svc-compras: [inventario:existencias-leer, inventario:snapshots]
+  svc-reportes: [inventario:snapshots]
+  svc-migracion: [inventario:producto-resumen, inventario:existencias-leer, inventario:snapshots, inventario:snapshots-todos]

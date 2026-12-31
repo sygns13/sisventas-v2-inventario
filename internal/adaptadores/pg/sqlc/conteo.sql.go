@@ -25,42 +25,14 @@ func (q *Queries) ActivarInventario(ctx context.Context) (int32, error) {
 }
 
 const avisosConteoInicial = `-- name: AvisosConteoInicial :many
-WITH tenencias AS (
-  SELECT e.establecimiento_id, e.producto_id, l.id AS lote_id
-    FROM existencias e
-    LEFT JOIN lotes l ON l.tenant_id = e.tenant_id AND l.producto_id = e.producto_id AND l.establecimiento_id = e.establecimiento_id AND l.fisico > 0
-   WHERE e.fisico > 0 AND e.establecimiento_id = ANY($2::uuid[])
-), conteos AS (
-  SELECT t.establecimiento_id, t.producto_id, bool_or(c.contado_en IS NULL) AS sin_contar, min(c.contado_en) AS desde
-    FROM tenencias t
-    LEFT JOIN conteo_inicial_lineas c ON c.establecimiento_id = t.establecimiento_id AND c.producto_id = t.producto_id
-                                     AND c.lote_id IS NOT DISTINCT FROM t.lote_id
-   GROUP BY t.establecimiento_id, t.producto_id
-  UNION ALL
-  SELECT c.establecimiento_id, c.producto_id, false, max(c.contado_en)
-    FROM conteo_inicial_lineas c
-   WHERE c.establecimiento_id = ANY($2::uuid[])
-     AND NOT EXISTS (SELECT 1 FROM tenencias t WHERE t.establecimiento_id = c.establecimiento_id AND t.producto_id = c.producto_id)
-   GROUP BY c.establecimiento_id, c.producto_id
-), omitidos AS (
-  SELECT o.establecimiento_id, p.producto_id, max(o.recibido_en) AS ultimo
-    FROM eventos_omitidos o
-   CROSS JOIN LATERAL unnest(o.productos) AS p(producto_id)
-   WHERE o.establecimiento_id = ANY($2::uuid[]) AND o.productos IS NOT NULL
-     AND o.recibido_en > (SELECT min(contado_en) FROM conteo_inicial_lineas)
-   GROUP BY o.establecimiento_id, p.producto_id
-)
-SELECT c.establecimiento_id, c.producto_id, c.sin_contar::boolean AS sin_contar, count(*) OVER ()::bigint AS total
-  FROM conteos c
-  LEFT JOIN omitidos o ON o.establecimiento_id = c.establecimiento_id AND o.producto_id = c.producto_id
- WHERE c.sin_contar OR o.ultimo > c.desde
- ORDER BY c.establecimiento_id, c.producto_id
- LIMIT $1
+SELECT establecimiento_id::uuid AS establecimiento_id, producto_id::uuid AS producto_id, sin_contar::boolean AS sin_contar, count(*) OVER ()::bigint AS total
+  FROM conteo_inicial_productos($1::uuid[]) WHERE sin_contar OR movido
+ ORDER BY establecimiento_id, producto_id LIMIT $2
 `
 
 type AvisosConteoInicialParams struct {
-	Maximo           int32
 	Establecimientos []uuid.UUID
+	Maximo           int32
 }
 
 type AvisosConteoInicialRow struct {
@@ -71,10 +43,9 @@ type AvisosConteoInicialRow struct {
 }
 
 // Lo que el usuario debe revisar antes de cerrar esos establecimientos: el stock que nadie contó (sin_contar) y lo
-// contado que se movió después, según los eventos omitidos. Un producto con varios lotes vale por el que se contó antes; en conteos, la
-// segunda parte son los que se contaron y quedaron en 0.
+// contado que se movió después (conteo_inicial_productos, 00007).
 func (q *Queries) AvisosConteoInicial(ctx context.Context, arg AvisosConteoInicialParams) ([]AvisosConteoInicialRow, error) {
-	rows, err := q.db.Query(ctx, avisosConteoInicial, arg.Maximo, arg.Establecimientos)
+	rows, err := q.db.Query(ctx, avisosConteoInicial, arg.Establecimientos, arg.Maximo)
 	if err != nil {
 		return nil, err
 	}

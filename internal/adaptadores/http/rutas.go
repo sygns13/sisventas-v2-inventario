@@ -1,5 +1,7 @@
 // Package httpapi expone los comandos REST del servicio
 // (contratos/openapi/inventario.v1.yaml) con errores RFC 9457.
+// Las lecturas van por el subgrafo GraphQL, en POST /graphql con la misma
+// autenticación (Opciones.GraphQL).
 package httpapi
 
 import (
@@ -26,7 +28,14 @@ type Opciones struct {
 	Idempotencia func(http.Handler) http.Handler
 	// Inventario: casos de uso (aplicacion.NuevoServicio).
 	Inventario Inventario
+	// GraphQL: subgrafo de lectura (graphqlapi.Handler), en POST RutaGraphQL.
+	// Está fuera de Prefijo: Traefik no lo expone, solo lo llama el router.
+	GraphQL http.Handler
 }
+
+// RutaGraphQL: routing_url del subgrafo en el supergrafo
+// (http://inventario:8080/graphql).
+const RutaGraphQL = "/graphql"
 
 // Rutas registra las rutas del servicio en r (httpx.NewServer). Todo lo que
 // cuelga de Prefijo exige JWT válido y empresa activa, incluso las rutas
@@ -39,9 +48,12 @@ func Rutas(opt Opciones) func(r chi.Router) {
 		panic("httpapi: falta Opciones.Idempotencia (idem.Middleware)")
 	case opt.Inventario == nil:
 		panic("httpapi: falta Opciones.Inventario (aplicacion.NuevoServicio)")
+	case opt.GraphQL == nil:
+		panic("httpapi: falta Opciones.GraphQL (graphqlapi.Handler)")
 	}
 	h := handlers{inv: opt.Inventario}
 	return func(r chi.Router) {
+		r.With(opt.Autenticacion, RequiereEmpresa).Post(RutaGraphQL, opt.GraphQL.ServeHTTP)
 		r.Route(Prefijo, func(r chi.Router) {
 			r.Use(opt.Autenticacion, RequiereEmpresa)
 			r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {

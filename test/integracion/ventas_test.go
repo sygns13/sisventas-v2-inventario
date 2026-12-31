@@ -12,12 +12,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/sygns13/sisventas-v2-libs-go/datos"
 	"github.com/sygns13/sisventas-v2-libs-go/eventos"
@@ -436,14 +440,219 @@ func TestVenta_VencidaSinLiberar(t *testing.T) {
 	a.ingresar(t, linea(tA, "SIN/UND", "12")).estado(201)
 	v, l := nuevaVenta(), lineaVenta("1", "SIN/CJ", 1)
 	a.reservar(t, v, l)
-	comprobar(t, "reintento", a.reservar(t, v, l), "ReservaLiberada StockActualizado StockReservado StockActualizado StockBajoMinimo")
+	comprobar(t, "reintento", a.reservar(t, v, l), "ReservaLiberada StockReservado StockActualizado")
 	comprobar(t, "reservado una vez", a.ver(t, verStock), "SIN 12/12")
+	comprobar(t, "reservas", a.ver(t, verReservas), "LIBERADA EXPIRADA 1:-×12 | VIGENTE 1:-×12")
 	a.confirmar(t, v, l)
 	if a.ultimo(t, "StockDescontado").data["reservaId"] == nil {
 		t.Error("no usó la reserva")
 	}
 	comprobar(t, "descontado", a.ver(t, verStock), "SIN 0/0")
 	a.cuadrarVentas(t)
+}
+
+// R617: la venta se vuelve a emitir con otras líneas y su reserva sigue
+// vigente. La nueva la reemplaza, contando con lo que retenía la anterior.
+func TestVenta_ReservaDeOtrasLineas(t *testing.T) {
+	a := nuevaAPI(t)
+	a.ingresar(t, linea(tA, "SIN/UND", "30"), linea(tA, "FRA/UND", "30")).estado(201)
+	a.lote(t, "L-1", "5", nil)
+	a.lote(t, "L-2", "5", nil)
+	v := nuevaVenta()
+	a.reservar(t, v, lineaVenta("1", "SIN/UND", 20), lineaVenta("2", "LOT/UND", 7))
+	otras := []obj{lineaVenta("1", "SIN/UND", 25), lineaVenta("3", "FRA/UND", 5)}
+	comprobar(t, "otras líneas", a.reservar(t, v, otras...),
+		"ReservaLiberada StockReservado LoteActualizado LoteActualizado StockActualizado StockBajoMinimo StockActualizado StockActualizado")
+	comprobar(t, "reservado", a.ver(t, verStock), "FRA 30/5 | LOT 10/0 | SIN 30/25")
+	comprobar(t, "reservas", a.ver(t, verReservas), "LIBERADA EXPIRADA 1:-×20,2:L-1×5,2:L-2×2 | VIGENTE 1:-×25,3:-×5")
+	a.cuadrarVentas(t)
+
+	// Cada diferencia cuenta: la cantidad, el producto, una línea menos.
+	for _, ls := range [][]obj{
+		{lineaVenta("1", "SIN/UND", 24), lineaVenta("3", "FRA/UND", 5)},
+		{lineaVenta("1", "FRA/UND", 24), lineaVenta("3", "FRA/UND", 5)},
+		{lineaVenta("1", "FRA/UND", 24)},
+	} {
+		if s := a.reservar(t, v, ls...); !strings.HasPrefix(s, "ReservaLiberada StockReservado ") {
+			t.Errorf("%v: %s", ls, s)
+		}
+	}
+	// Las mismas en otro orden o en otra unidad no son otras.
+	a.reservar(t, v, lineaVenta("1", "SIN/CJ", 1), lineaVenta("2", "FRA/UND", 1))
+	comprobar(t, "las mismas", a.reservar(t, v, lineaVenta("2", "FRA/UND", 1), lineaVenta("1", "SIN/UND", 12)), "StockReservado")
+
+	// Si las nuevas no alcanzan, la anterior se suelta igual: ya no es de la venta.
+	comprobar(t, "insuficiente", a.reservar(t, v, lineaVenta("1", "FRA/UND", 1), lineaVenta("2", "SIN/UND", 31), lineaVenta("3", "LOT/UND", 1)),
+		"ReservaLiberada StockInsuficiente StockActualizado StockActualizado")
+	comprobar(t, "faltantes", faltantes(a.ultimo(t, "StockInsuficiente")), "2:31/30")
+	comprobar(t, "nada reservado", a.ver(t, verStock), "FRA 30/0 | LOT 10/0 | SIN 30/0")
+	comprobar(t, "reintento", a.reservar(t, v, lineaVenta("1", "FRA/UND", 1)), "StockReservado StockActualizado")
+	a.cuadrarVentas(t)
+}
+
+// R618: se confirma algo distinto de lo reservado. Manda lo confirmado, que
+// puede tomar lo que retenía la reserva; lo que no alcance es faltante.
+func TestVenta_ConfirmaOtrasLineas(t *testing.T) {
+	a := nuevaAPI(t)
+	a.ingresar(t, linea(tA, "SIN/UND", "30"), linea(tA, "FRA/UND", "3")).estado(201)
+	a.lote(t, "L-1", "5", nil)
+	v := nuevaVenta()
+	a.reservar(t, v, lineaVenta("1", "SIN/UND", 25), lineaVenta("2", "LOT/UND", 5))
+	reserva := a.ultimo(t, "StockReservado").data["reservaId"]
+	comprobar(t, "confirmación", a.confirmar(t, v, lineaVenta("1", "SIN/UND", 10), lineaVenta("3", "FRA/UND", 5), lineaVenta("4", "LOT/UND", 4)),
+		"StockDescontado DescuadreInventario MovimientoInventarioRegistrado LoteActualizado StockActualizado StockActualizado StockActualizado")
+	if d := a.ultimo(t, "StockDescontado").data["reservaId"]; d != reserva {
+		t.Errorf("reservaId %v, se esperaba %v", d, reserva)
+	}
+	comprobar(t, "descuadre", faltantes(a.ultimo(t, "DescuadreInventario")), "3:5/3")
+	comprobar(t, "stock", a.ver(t, verStock)+" | "+a.ver(t, verStockLotes), "FRA 0/0 | LOT 1/0 | SIN 20/0 | L-1 1/0")
+	comprobar(t, "reservas", a.ver(t, verReservas), "CONSUMIDA 1:-×25,2:L-1×5")
+	a.cuadrarVentas(t)
+	a.anular(t, v)
+	comprobar(t, "reingreso", a.ver(t, verStock), "FRA 3/0 | LOT 5/0 | SIN 30/0")
+	a.cuadrarVentas(t)
+}
+
+// La reserva es de otro establecimiento: se libera allá y se reserva o se
+// descuenta en el de la venta.
+func TestVenta_OtroEstablecimiento(t *testing.T) {
+	a := nuevaAPI(t)
+	a.ingresar(t, linea(tA, "SIN/UND", "30")).estado(201)
+	otro := uuid.NewString()
+	verEst := `SELECT CASE WHEN establecimiento_id = '` + otro + `' THEN 'otro' ELSE 'EST' END || ' ' || trim_scale(fisico)::text || '/' || trim_scale(reservado)::text FROM existencias`
+	a.sql(t, tA, `INSERT INTO existencias (tenant_id, producto_id, establecimiento_id, fisico) VALUES ('{T}', $1, $2, 8)`, ref(tA, "SIN"), otro)
+	v, l := nuevaVenta(), lineaVenta("1", "SIN/UND", 5)
+	alla := con(datosVenta([]obj{l}), obj{"establecimientoId": otro})
+	a.reservar(t, v, l)
+	comprobar(t, "reserva allá", a.emitir(t, natsapi.TipoVentaPorConfirmar, v, alla), "ReservaLiberada StockActualizado StockReservado StockActualizado StockBajoMinimo")
+	comprobar(t, "reservado", a.ver(t, verEst), "EST 30/0 | otro 8/5")
+	comprobar(t, "confirma aquí", a.confirmar(t, v, l), "ReservaLiberada StockActualizado StockDescontado MovimientoInventarioRegistrado StockActualizado")
+	comprobar(t, "descontado", a.ver(t, verEst), "EST 25/0 | otro 8/0")
+}
+
+// INV-NF3: reemplazar una reserva vencida bloquea todos los lotes a la vez y
+// por id, igual que PUT /lotes/orden. Aquí otra transacción tiene el primero y
+// después pide el segundo, que es el reservado.
+func TestVenta_ReemplazoSinDeadlock(t *testing.T) {
+	a := nuevaAPI(t)
+	a.ventas = natsapi.Ventas(aplicacion.NuevoServicio(pg.NuevoRepositorio(a.app), time.Microsecond))
+	a.lote(t, "L-1", "5", nil)
+	a.lote(t, "L-2", "5", nil)
+	a.sql(t, tA, `UPDATE lotes SET orden = CASE WHEN id = (SELECT id FROM lotes ORDER BY id LIMIT 1) THEN 2 ELSE 1 END`)
+	v, l := nuevaVenta(), lineaVenta("1", "LOT/UND", 2)
+	a.reservar(t, v, l)
+	res := make(chan error, 1)
+	err := datos.InTenantTx(tenant.With(t.Context(), tA), a.app, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), `SELECT id FROM lotes ORDER BY id LIMIT 1 FOR UPDATE`); err != nil {
+			return err
+		}
+		go func() { res <- a.recibir(t.Context(), a.app, natsapi.TipoVentaPorConfirmar, v, datosVenta([]obj{l})) }()
+		for esperando := false; !esperando; time.Sleep(10 * time.Millisecond) {
+			if err := tx.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&esperando); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(t.Context(), `SELECT id FROM lotes ORDER BY id FOR UPDATE`)
+		return err
+	})
+	if errReserva := <-res; err != nil || errReserva != nil {
+		t.Errorf("lotes: %v; reserva: %v", err, errReserva)
+	}
+	a.cuadrarVentas(t)
+}
+
+// INV-NF5: el job ve las vencidas de todas las empresas y libera cada una en
+// la suya; una empresa no ve ni libera las de otra.
+func TestVenta_ExpiracionDosEmpresas(t *testing.T) {
+	a := nuevaAPI(t)
+	repo := pg.NuevoRepositorio(a.app)
+	a.ingresar(t, linea(tA, "SIN/UND", "30")).estado(201)
+	a.reservar(t, nuevaVenta(), lineaVenta("1", "SIN/UND", 4))
+	a.sql(t, tB, `INSERT INTO existencias (tenant_id, producto_id, establecimiento_id, fisico, reservado) VALUES ('{T}', $1, $2, 9, 3)`, ref(tB, "SIN"), ref(tB, "EST"))
+	a.sql(t, tB, `INSERT INTO reservas (id, tenant_id, venta_id, estado, expira_en) VALUES ($1, '{T}', $1, 'VIGENTE', now())`, ref(tB, "RES"))
+	a.sql(t, tB, `INSERT INTO reserva_lineas (reserva_id, tenant_id, linea_id, producto_id, establecimiento_id, cantidad_base) VALUES ($1, '{T}', '1', $2, $3, 3)`,
+		ref(tB, "RES"), ref(tB, "SIN"), ref(tB, "EST"))
+	stockB := `SELECT trim_scale(fisico)::text || '/' || trim_scale(reservado)::text FROM existencias`
+	hasta := time.Now().Add(time.Hour)
+
+	vencidas, err := repo.ReservasVencidas(t.Context(), hasta, 10)
+	if err != nil || len(vencidas) != 2 {
+		t.Fatalf("vencidas %v, err=%v", vencidas, err)
+	}
+	// La de B desde A: RLS no la deja ver.
+	if ok, err := a.svc.LiberarVencida(tenant.With(t.Context(), tA), uuid.MustParse(ref(tB, "RES")), hasta); ok || err != nil {
+		t.Errorf("A liberó la reserva de B: %v, err=%v", ok, err)
+	}
+	comprobar(t, "B intacta", a.texto(t, tB, stockB), "9/3")
+	if n, err := expiracion.Liberar(t.Context(), repo, a.svc, hasta); n != 2 || err != nil {
+		t.Errorf("liberó %d, err=%v", n, err)
+	}
+	comprobar(t, "A", a.ver(t, verStock), "SIN 30/0")
+	comprobar(t, "B", a.texto(t, tB, stockB), "9/0")
+	var empresas int
+	if err := a.relay.QueryRow(t.Context(), `SELECT count(DISTINCT tenant_id) FROM outbox WHERE tipo LIKE '%.ReservaLiberada.%' AND tenant_id::text = payload->>'tenantid'`).Scan(&empresas); err != nil || empresas != 2 {
+		t.Errorf("ReservaLiberada de %d empresas, err=%v", empresas, err)
+	}
+}
+
+// La métrica de descuadres (alerta) cuenta una vez aunque falle el commit y el
+// evento se vuelva a entregar.
+func TestVentas_DescuadreTrasCommit(t *testing.T) {
+	a := montarAPI(t)
+	lector := sdkmetric.NewManualReader()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(lector)))
+	descuadres := func() (n int64) {
+		var rm metricdata.ResourceMetrics
+		if err := lector.Collect(t.Context(), &rm); err != nil {
+			t.Fatal(err)
+		}
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				if s, ok := m.Data.(metricdata.Sum[int64]); ok && m.Name == "inventario.descuadres" {
+					for _, p := range s.DataPoints {
+						n += p.Value
+					}
+				}
+			}
+		}
+		return n
+	}
+	// NATS propio: el stream del compartido lo lee también TestVentas_NATS.
+	srv, err := testkit.IniciarNATS(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Terminar(context.Background()) })
+	b := bus{entorno: a.entorno, t: t}
+	_, b.jsPub = srv.Conectar(t)
+	_, b.jsCons = srv.Conectar(t)
+	testkit.CrearStreams(t, b.jsPub, "ventas")
+	ventas := natsapi.Ventas(a.svc)
+	var entregas atomic.Int32
+	b.consumir(func(ctx context.Context) error {
+		return eventos.Consume(ctx, b.jsCons, eventos.ConsumerSpec{Pool: a.app, Stream: natsapi.StreamVentas, Durable: "descuadre-tras-commit", BackOff: []time.Duration{10 * time.Millisecond}},
+			func(ctx context.Context, tx pgx.Tx, e eventos.Event) error {
+				if err := ventas(ctx, tx, e); err != nil {
+					return err
+				}
+				if entregas.Add(1) == 1 { // el handler termina bien y el commit falla
+					return tx.Conn().Close(ctx)
+				}
+				return nil
+			})
+	})
+	antes := descuadres()
+	ev := ejemplo(t, "ventas/ejemplos/VentaConfirmada")
+	ev.TenantID = tA
+	if ev.Data, err = json.Marshal(con(data(t, ev), datosVenta([]obj{lineaVenta("1", "SIN/UND", 2)}))); err != nil {
+		t.Fatal(err)
+	}
+	b.publicar(ev)
+	b.procesado(ev)
+	b.esperar("descuadre contado", func() bool { return descuadres() > antes })
+	if n := descuadres() - antes; n != 1 || entregas.Load() != 2 {
+		t.Errorf("%d descuadres en %d entregas, se esperaba 1 en 2", n, entregas.Load())
+	}
 }
 
 // StockBajoMinimo avisa al reservar, que es cuando baja el disponible, y no

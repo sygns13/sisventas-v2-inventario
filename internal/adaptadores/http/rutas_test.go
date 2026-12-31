@@ -35,6 +35,11 @@ func (f *falso) RegistrarAjuste(context.Context, string, aplicacion.DatosAjuste)
 	return dominio.Documento{}, nil
 }
 
+func (f *falso) RegistrarTransferencia(context.Context, string, aplicacion.DatosTransferencia) (dominio.Documento, error) {
+	f.llamadas++
+	return dominio.Documento{}, nil
+}
+
 func (f *falso) ModificarLote(context.Context, uuid.UUID, int, dominio.DatosLote) (dominio.Lote, error) {
 	f.llamadas++
 	return dominio.Lote{Version: 7}, nil
@@ -72,7 +77,7 @@ const idLote = "/lotes/01938f00-0000-7000-8000-0000000e0001"
 // Cada comando pasa el kit de seguridad: sin inventario:movimientos, 403.
 func TestRutas_Seguridad(t *testing.T) {
 	for _, c := range []struct{ metodo, ruta string }{
-		{http.MethodPost, "/movimientos"}, {http.MethodPost, "/ajustes"}, {http.MethodPut, "/lotes/orden"},
+		{http.MethodPost, "/movimientos"}, {http.MethodPost, "/ajustes"}, {http.MethodPost, "/transferencias"}, {http.MethodPut, "/lotes/orden"},
 		{http.MethodPut, idLote}, {http.MethodPost, idLote + "/desactivar"},
 	} {
 		t.Run(c.metodo+c.ruta, func(t *testing.T) {
@@ -96,7 +101,7 @@ func TestRutas_Formato(t *testing.T) {
 		campos                                string // con error, ordenados
 	}{
 		{"ruta inexistente", "POST", "/no-existe", "", "", 404, ""},
-		{"transferencias: T6", "POST", "/transferencias", "{}", "", 404, ""},
+		{"cierre del conteo inicial: T7", "POST", "/conteo-inicial/x/cerrar", "", "", 404, ""},
 		{"método", "GET", "/movimientos", "", "", 405, ""},
 		{"cuerpo roto", "POST", "/movimientos", "{", "", 400, ""},
 		{"dos objetos", "POST", "/ajustes", "{}{}", "", 400, ""},
@@ -106,6 +111,9 @@ func TestRutas_Formato(t *testing.T) {
 		{"línea vacía", "POST", "/movimientos", `{"tipo":"RETIRO","motivoCodigo":"MERMA","establecimientoId":` + u + `,"lineas":[{"loteId":"x","loteNuevo":{}}]}`, "", 422,
 			"lineas[0].cantidad,lineas[0].loteId,lineas[0].loteNuevo.codigo,lineas[0].productoId,lineas[0].productoUnidadId"},
 		{"conteo vacío", "POST", "/ajustes", `{"motivoCodigo":"CONTEO","establecimientoId":` + u + `,"lineas":[{}]}`, "", 422, "lineas[0].cantidadContada,lineas[0].productoId"},
+		{"transferencia vacía", "POST", "/transferencias", "{}", "", 422, "destinoId,guia,lineas,origenId"},
+		{"transferencia con lote nuevo", "POST", "/transferencias", `{"lineas":[{"loteNuevo":{}}]}`, "", 422, "loteNuevo"},
+		{"traslado con un campo de más", "POST", "/transferencias", `{"guia":{"datosTraslado":{"serie":"T001"}}}`, "", 422, "serie"},
 		{"orden con id malo", "PUT", "/lotes/orden", `{"productoId":` + u + `,"establecimientoId":` + u + `,"loteIds":["x"]}`, "", 422, "loteIds[0]"},
 		{"lote sin If-Match", "PUT", idLote, `{"codigo":"L"}`, "", 400, ""},
 		{"If-Match débil", "PUT", idLote, `{"codigo":"L"}`, `W/"3"`, 400, ""},

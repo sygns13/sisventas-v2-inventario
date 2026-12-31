@@ -8,10 +8,10 @@ SELECT estado FROM estado_tenant;
 SELECT activo FROM r_establecimientos WHERE id = @id;
 
 -- name: Productos :many
-SELECT id, controla_lotes, stock_minimo FROM r_productos WHERE id = ANY(@ids::uuid[]);
+SELECT id, codigo, nombre, controla_lotes, stock_minimo FROM r_productos WHERE id = ANY(@ids::uuid[]);
 
 -- name: UnidadesDeProductos :many
-SELECT id, producto_id, abreviatura, factor, es_base FROM r_producto_unidades WHERE producto_id = ANY(@productos::uuid[]) ORDER BY factor, id;
+SELECT id, producto_id, abreviatura, codigo_sunat, factor, es_base FROM r_producto_unidades WHERE producto_id = ANY(@productos::uuid[]) ORDER BY factor, id;
 
 -- Hora de la sentencia, no la del inicio de la transacción (now()).
 -- name: Ahora :one
@@ -74,10 +74,10 @@ UPDATE existencias AS d
  WHERE d.producto_id = e.producto_id AND d.establecimiento_id = e.establecimiento_id;
 
 -- name: InsertarDocumento :exec
-INSERT INTO documentos_movimiento (id, tenant_id, tipo, establecimiento_id, motivo_codigo, motivo, referencia_tipo, referencia_id,
-       referencia_numero, recepcion_id, es_conteo_inicial, creado_por, creado_en)
-VALUES (@id, @tenant_id, @tipo, @establecimiento_id, @motivo_codigo, @motivo, @referencia_tipo, @referencia_id,
-       @referencia_numero, @recepcion_id, @es_conteo_inicial, @creado_por, @creado_en);
+INSERT INTO documentos_movimiento (id, tenant_id, tipo, establecimiento_id, establecimiento_destino_id, guia, motivo_codigo, motivo,
+       referencia_tipo, referencia_id, referencia_numero, recepcion_id, es_conteo_inicial, creado_por, creado_en)
+VALUES (@id, @tenant_id, @tipo, @establecimiento_id, @establecimiento_destino_id, @guia, @motivo_codigo, @motivo,
+       @referencia_tipo, @referencia_id, @referencia_numero, @recepcion_id, @es_conteo_inicial, @creado_por, @creado_en);
 
 -- name: InsertarMovimientos :exec
 INSERT INTO movimientos (id, tenant_id, documento_id, tipo, producto_id, establecimiento_id, lote_id, cantidad_base, saldo_base,

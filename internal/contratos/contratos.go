@@ -2,7 +2,7 @@
 // repo contratos, con un manifiesto SHA-256 cada una (R180). Así las pruebas
 // corren también en la CI del servicio, donde no está ese repo.
 //
-//   - Eventos: los de Catálogo, Organización, Ventas y Compras que se consumen
+//   - Eventos: los de Catálogo, Organización, Ventas, Compras y Facturación que se consumen
 //     (esquema y ejemplo; las pruebas pasan los ejemplos por los consumidores) y el
 //     esquema de los que se publican, en contratos/eventos/. Las pruebas de
 //     integración validan el outbox contra ellos (Validador).
@@ -45,7 +45,7 @@ var Eventos = Copia{
 	Nombre: "eventos", Sync: "task contratos:sync", Sufijo: ".json",
 	Incluir: []string{
 		"_comun/", "_tipos/catalogo.v1.schema.json", "_tipos/organizacion.v1.schema.json", "_tipos/inventario.v1.schema.json",
-		"_tipos/ventas.v1.schema.json", "_tipos/compras.v1.schema.json",
+		"_tipos/ventas.v1.schema.json", "_tipos/compras.v1.schema.json", "_tipos/facturacion.v1.schema.json", "_tipos/traslado.v1.schema.json",
 		"catalogo/ProductoRegistrado.v1.schema.json", "catalogo/ejemplos/ProductoRegistrado.v1.json",
 		"catalogo/ProductoActualizado.v1.schema.json", "catalogo/ejemplos/ProductoActualizado.v1.json",
 		"catalogo/ProductoDadoDeBaja.v1.schema.json", "catalogo/ejemplos/ProductoDadoDeBaja.v1.json",
@@ -58,11 +58,14 @@ var Eventos = Copia{
 		"inventario/StockReservado.v1.schema.json", "inventario/StockInsuficiente.v1.schema.json",
 		"inventario/ReservaLiberada.v1.schema.json", "inventario/StockDescontado.v1.schema.json",
 		"inventario/DescuadreInventario.v1.schema.json", "inventario/ReversionIngresoRechazada.v1.schema.json",
+		"inventario/TransferenciaRegistrada.v1.schema.json",
 		"ventas/VentaPorConfirmar.v1.schema.json", "ventas/ejemplos/VentaPorConfirmar.v1.json",
 		"ventas/VentaConfirmada.v1.schema.json", "ventas/ejemplos/VentaConfirmada.v1.json",
 		"ventas/VentaAnulada.v1.schema.json", "ventas/ejemplos/VentaAnulada.v1.json",
 		"compras/IngresoMercaderiaRegistrado.v1.schema.json", "compras/ejemplos/IngresoMercaderiaRegistrado.v1.json",
 		"compras/IngresoMercaderiaRevertido.v1.schema.json", "compras/ejemplos/IngresoMercaderiaRevertido.v1.json",
+		"facturacion/GuiaRemisionEmitida.v1.schema.json", "facturacion/ejemplos/GuiaRemisionEmitida.v1.json",
+		"facturacion/GuiaRemisionEstadoCambiado.v1.schema.json", "facturacion/ejemplos/GuiaRemisionEstadoCambiado.v1.json",
 	},
 }
 

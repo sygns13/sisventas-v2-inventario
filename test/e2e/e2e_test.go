@@ -76,6 +76,8 @@ func TestE2E_Borde(t *testing.T) {
 		{"ruta inexistente", vendedor, "no-existe", http.StatusNotFound},
 		{"vendedor sin inventario:movimientos", vendedor, "movimientos", http.StatusForbidden},
 		{"almacenero con el cuerpo vacío", almacenero, "movimientos", http.StatusUnprocessableEntity},
+		{"transferencia de un vendedor", vendedor, "transferencias", http.StatusForbidden},
+		{"transferencia vacía", almacenero, "transferencias", http.StatusUnprocessableEntity},
 	} {
 		if e, ct := pedir(p.token, p.ruta); e != p.estado || ct != "application/problem+json" {
 			t.Errorf("%s = %d %s, se esperaba %d del servicio", p.nombre, e, ct, p.estado)
@@ -119,6 +121,9 @@ func TestE2E_ReplicasDesdeSnapshots(t *testing.T) {
 		{"módulo", "organizacion",
 			"SELECT habilitado FROM modulos_empresa" + deTenant + " AND upper(modulo) = 'INVENTARIO'",
 			"SELECT modulo_on FROM estado_tenant" + deTenant},
+		{"facturación electrónica", "organizacion",
+			"SELECT habilitado FROM modulos_empresa" + deTenant + " AND upper(modulo) = 'FACTURACION_ELECTRONICA'",
+			"SELECT facturacion_on FROM estado_tenant" + deTenant},
 	}
 
 	// Réplicas vacías: lo que aparezca después viene de los snapshots. El estado

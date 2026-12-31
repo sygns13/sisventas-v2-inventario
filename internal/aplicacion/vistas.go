@@ -10,16 +10,17 @@ import (
 
 // Tipos de los eventos que publica Inventario (07-inventario design §5).
 const (
-	TipoMovimientoRegistrado = "pe.sisventas.inventario.MovimientoInventarioRegistrado.v1"
-	TipoStockActualizado     = "pe.sisventas.inventario.StockActualizado.v1"
-	TipoStockBajoMinimo      = "pe.sisventas.inventario.StockBajoMinimo.v1"
-	TipoLoteActualizado      = "pe.sisventas.inventario.LoteActualizado.v1"
-	TipoStockReservado       = "pe.sisventas.inventario.StockReservado.v1"
-	TipoStockInsuficiente    = "pe.sisventas.inventario.StockInsuficiente.v1"
-	TipoReservaLiberada      = "pe.sisventas.inventario.ReservaLiberada.v1"
-	TipoStockDescontado      = "pe.sisventas.inventario.StockDescontado.v1"
-	TipoDescuadre            = "pe.sisventas.inventario.DescuadreInventario.v1"
-	TipoReversionRechazada   = "pe.sisventas.inventario.ReversionIngresoRechazada.v1"
+	TipoMovimientoRegistrado    = "pe.sisventas.inventario.MovimientoInventarioRegistrado.v1"
+	TipoStockActualizado        = "pe.sisventas.inventario.StockActualizado.v1"
+	TipoStockBajoMinimo         = "pe.sisventas.inventario.StockBajoMinimo.v1"
+	TipoLoteActualizado         = "pe.sisventas.inventario.LoteActualizado.v1"
+	TipoStockReservado          = "pe.sisventas.inventario.StockReservado.v1"
+	TipoStockInsuficiente       = "pe.sisventas.inventario.StockInsuficiente.v1"
+	TipoReservaLiberada         = "pe.sisventas.inventario.ReservaLiberada.v1"
+	TipoStockDescontado         = "pe.sisventas.inventario.StockDescontado.v1"
+	TipoDescuadre               = "pe.sisventas.inventario.DescuadreInventario.v1"
+	TipoReversionRechazada      = "pe.sisventas.inventario.ReversionIngresoRechazada.v1"
+	TipoTransferenciaRegistrada = "pe.sisventas.inventario.TransferenciaRegistrada.v1"
 )
 
 // DocumentoVista = DocumentoMovimiento de _tipos/inventario.
@@ -113,7 +114,7 @@ func opcional(s string) *string {
 // VistaDocumento para el evento.
 func VistaDocumento(d dominio.Documento) DocumentoVista {
 	v := DocumentoVista{
-		ID: d.ID, Tipo: string(d.Tipo), EstablecimientoID: d.EstablecimientoID, MotivoCodigo: opcional(d.MotivoCodigo), Motivo: d.Motivo,
+		ID: d.ID, Tipo: string(d.Tipo), EstablecimientoID: d.EstablecimientoID, EstablecimientoDestinoID: d.DestinoID, MotivoCodigo: opcional(d.MotivoCodigo), Motivo: d.Motivo,
 		EsConteoInicial: d.EsConteoInicial, CreadoPor: opcional(d.CreadoPor), CreadoEn: d.CreadoEn,
 		Movimientos: make([]MovimientoVista, 0, len(d.Movimientos)),
 	}
@@ -227,4 +228,40 @@ type RechazadaVista struct {
 	CompraID uuid.UUID            `json:"compraId"`
 	Motivo   string               `json:"motivo"`
 	Lineas   []LineaFaltanteVista `json:"lineas"`
+}
+
+// TransferenciaVista = data de TransferenciaRegistrada: con lo que Facturación
+// necesita para la guía de remisión.
+type TransferenciaVista struct {
+	TransferenciaID uuid.UUID               `json:"transferenciaId"`
+	Origen          PuntoVista              `json:"origen"`
+	Destino         PuntoVista              `json:"destino"`
+	Lineas          []LineaTransferidaVista `json:"lineas"`
+	RequiereGuia    bool                    `json:"requiereGuia"`
+	MotivoTraslado  string                  `json:"motivoTraslado,omitempty"`
+	DatosTraslado   *dominio.DatosTraslado  `json:"datosTraslado,omitempty"`
+}
+
+// PuntoVista = PuntoTraslado de _tipos/traslado.
+type PuntoVista struct {
+	EstablecimientoID uuid.UUID `json:"establecimientoId"`
+	CodigoSunat       string    `json:"codigoSunat"`
+	Nombre            string    `json:"nombre"`
+	Direccion         string    `json:"direccion"`
+	Ubigeo            string    `json:"ubigeo"`
+}
+
+// LineaTransferidaVista: una por línea pedida, en su unidad.
+type LineaTransferidaVista struct {
+	ProductoID   uuid.UUID  `json:"productoId"`
+	Codigo       string     `json:"codigo"`
+	Descripcion  string     `json:"descripcion"`
+	UnidadSunat  string     `json:"unidadSunat"`
+	Cantidad     string     `json:"cantidad"`
+	CantidadBase string     `json:"cantidadBase"`
+	LoteID       *uuid.UUID `json:"loteId"` // nil también si salió de varios
+}
+
+func vistaPunto(e Establecimiento) PuntoVista {
+	return PuntoVista{EstablecimientoID: e.ID, CodigoSunat: e.CodigoSunat, Nombre: e.Nombre, Direccion: e.Direccion, Ubigeo: e.Ubigeo}
 }

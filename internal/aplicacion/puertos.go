@@ -77,8 +77,18 @@ type Tx interface {
 	// DocumentosDeVenta: el de su salida y el de su reversión, si existen, sin
 	// movimientos.
 	DocumentosDeVenta(ctx context.Context, venta uuid.UUID) (map[dominio.TipoDocumento]dominio.Documento, error)
-	// SalidasDeVenta: los movimientos SALIDA_VENTA de un documento.
-	SalidasDeVenta(ctx context.Context, d dominio.Documento) ([]dominio.Movimiento, error)
+	// MovimientosDe un documento, los de ese tipo.
+	MovimientosDe(ctx context.Context, d dominio.Documento, tipo dominio.TipoMovimiento) ([]dominio.Movimiento, error)
+
+	// DocumentosDeRecepcion: el de su ingreso y el de su reversión, si existen,
+	// sin movimientos. Serializa todo lo que se haga con esa compra hasta el fin
+	// de la transacción.
+	DocumentosDeRecepcion(ctx context.Context, compra, recepcion uuid.UUID) (map[dominio.TipoDocumento]dominio.Documento, error)
+	// LotesPorCodigo: el id de los que existen, sin distinguir mayúsculas.
+	LotesPorCodigo(ctx context.Context, establecimiento uuid.UUID, codigos []CodigoLote) (map[CodigoLote]uuid.UUID, error)
+	// GuardarCostosReposicion reemplaza el de cada unidad.
+	GuardarCostosReposicion(ctx context.Context, cs []CostoReposicion, en time.Time) error
+
 	// OmitirEvento lo registra para la auditoría (H-INV-09).
 	OmitirEvento(ctx context.Context, e EventoRecibido) error
 
@@ -92,10 +102,18 @@ type CodigoLote struct {
 	Codigo     string    `json:"codigo"`
 }
 
+// CostoReposicion de una unidad, según su última compra (R596), sin IGV.
+type CostoReposicion struct {
+	ProductoID uuid.UUID
+	UnidadID   uuid.UUID
+	Costo      dominio.Decimal
+}
+
 // EventoRecibido identifica un evento de otro servicio.
 type EventoRecibido struct {
-	ID   uuid.UUID
-	Tipo string
+	ID      uuid.UUID
+	Tipo    string
+	Version int64 // la de su agregado
 }
 
 // Evento para el outbox: Data es el estado completo del agregado.

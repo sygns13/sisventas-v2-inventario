@@ -75,9 +75,9 @@ UPDATE existencias AS d
 
 -- name: InsertarDocumento :exec
 INSERT INTO documentos_movimiento (id, tenant_id, tipo, establecimiento_id, motivo_codigo, motivo, referencia_tipo, referencia_id,
-       referencia_numero, es_conteo_inicial, creado_por, creado_en)
+       referencia_numero, recepcion_id, es_conteo_inicial, creado_por, creado_en)
 VALUES (@id, @tenant_id, @tipo, @establecimiento_id, @motivo_codigo, @motivo, @referencia_tipo, @referencia_id,
-       @referencia_numero, @es_conteo_inicial, @creado_por, @creado_en);
+       @referencia_numero, @recepcion_id, @es_conteo_inicial, @creado_por, @creado_en);
 
 -- name: InsertarMovimientos :exec
 INSERT INTO movimientos (id, tenant_id, documento_id, tipo, producto_id, establecimiento_id, lote_id, cantidad_base, saldo_base,

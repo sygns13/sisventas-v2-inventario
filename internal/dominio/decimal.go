@@ -114,3 +114,22 @@ func CostoPromedio(fisico Decimal, promedio *Decimal, cantidad Decimal, costo *D
 	}
 	return &c, nil
 }
+
+// CostoPromedioSin deshace un ingreso: el promedio de lo que queda al quitar
+// cantidad a su costo original. fisico y promedio son los de antes. Si no
+// queda nada, o lo que queda valdría menos de 0 porque parte de ese ingreso ya
+// salió a otro promedio, el promedio no cambia.
+func CostoPromedioSin(fisico Decimal, promedio *Decimal, cantidad Decimal, costo *Decimal) *Decimal {
+	if costo == nil || promedio == nil || cantidad >= fisico {
+		return promedio
+	}
+	num := producto(fisico, *promedio)
+	if num.Sub(num, producto(cantidad, *costo)); num.Sign() < 0 {
+		return promedio
+	}
+	c, err := cociente(num, big.NewInt(int64(fisico-cantidad)))
+	if err != nil {
+		return promedio
+	}
+	return &c
+}

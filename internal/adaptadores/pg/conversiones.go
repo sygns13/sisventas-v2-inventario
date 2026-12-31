@@ -23,6 +23,13 @@ func deUUID(u pgtype.UUID) *uuid.UUID {
 	return new(uuid.UUID(u.Bytes))
 }
 
+func aUUID(u *uuid.UUID) pgtype.UUID {
+	if u == nil {
+		return pgtype.UUID{}
+	}
+	return pgtype.UUID{Bytes: *u, Valid: true}
+}
+
 func aTexto(s *string) pgtype.Text {
 	if s == nil {
 		return pgtype.Text{}
@@ -113,6 +120,12 @@ type filaLineaReserva struct {
 	EstablecimientoID uuid.UUID  `json:"establecimiento_id"`
 	LoteID            *uuid.UUID `json:"lote_id"`
 	Cantidad          string     `json:"cantidad_base"`
+}
+
+type filaCosto struct {
+	ProductoID       uuid.UUID `json:"producto_id"`
+	ProductoUnidadID uuid.UUID `json:"producto_unidad_id"`
+	Costo            string    `json:"costo"`
 }
 
 type filaMovimiento struct {

@@ -37,11 +37,12 @@ import (
 
 type api struct {
 	entorno
-	idp    *authkit.IdP
-	h      http.Handler
-	relay  *pgxpool.Pool
-	svc    *aplicacion.Servicio
-	ventas eventos.Handler
+	idp     *authkit.IdP
+	h       http.Handler
+	relay   *pgxpool.Pool
+	svc     *aplicacion.Servicio
+	ventas  eventos.Handler
+	compras eventos.Handler
 }
 
 // nuevaAPI levanta una BD migrada con las réplicas de ambos tenants (ver
@@ -62,6 +63,7 @@ func montarAPI(t *testing.T) *api {
 	a := &api{entorno: nuevoEntorno(t), idp: authkit.NuevoIdP(t)}
 	a.svc = aplicacion.NuevoServicio(pg.NuevoRepositorio(a.app), 2*time.Minute)
 	a.ventas = natsapi.Ventas(a.svc)
+	a.compras = natsapi.Compras(a.svc)
 	a.relay = testkit.Pool(t, a.bd.Relay)
 	cfg := a.idp.Config()
 	cfg.Politica = permisos.Politica()

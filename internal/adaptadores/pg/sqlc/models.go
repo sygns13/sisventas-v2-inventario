@@ -41,6 +41,7 @@ type DocumentosMovimiento struct {
 	CreadoPor                pgtype.Text
 	CreadoEn                 time.Time
 	ReferenciaNumero         pgtype.Text
+	RecepcionID              pgtype.UUID
 }
 
 type EstadoTenant struct {

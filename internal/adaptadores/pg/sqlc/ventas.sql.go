@@ -166,6 +166,56 @@ func (q *Queries) LineasDeReserva(ctx context.Context, reservaID uuid.UUID) ([]L
 	return items, nil
 }
 
+const movimientosDeDocumento = `-- name: MovimientosDeDocumento :many
+SELECT producto_id, lote_id, cantidad_base, costo_unitario, unidad_origen_id, cantidad_origen, factor FROM movimientos
+ WHERE documento_id = $1 AND registrado_en = $2 AND tipo = $3 ORDER BY id
+`
+
+type MovimientosDeDocumentoParams struct {
+	DocumentoID  uuid.UUID
+	RegistradoEn time.Time
+	Tipo         string
+}
+
+type MovimientosDeDocumentoRow struct {
+	ProductoID     uuid.UUID
+	LoteID         pgtype.UUID
+	CantidadBase   pgtype.Numeric
+	CostoUnitario  pgtype.Numeric
+	UnidadOrigenID pgtype.UUID
+	CantidadOrigen pgtype.Numeric
+	Factor         pgtype.Numeric
+}
+
+// registrado_en = creado_en del documento: así solo se lee su partición.
+func (q *Queries) MovimientosDeDocumento(ctx context.Context, arg MovimientosDeDocumentoParams) ([]MovimientosDeDocumentoRow, error) {
+	rows, err := q.db.Query(ctx, movimientosDeDocumento, arg.DocumentoID, arg.RegistradoEn, arg.Tipo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MovimientosDeDocumentoRow{}
+	for rows.Next() {
+		var i MovimientosDeDocumentoRow
+		if err := rows.Scan(
+			&i.ProductoID,
+			&i.LoteID,
+			&i.CantidadBase,
+			&i.CostoUnitario,
+			&i.UnidadOrigenID,
+			&i.CantidadOrigen,
+			&i.Factor,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const omitirEvento = `-- name: OmitirEvento :exec
 INSERT INTO eventos_omitidos (event_id, tenant_id, tipo) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
 `
@@ -250,55 +300,6 @@ func (q *Queries) ReservasVigentes(ctx context.Context) (int64, error) {
 	var total int64
 	err := row.Scan(&total)
 	return total, err
-}
-
-const salidasDeVenta = `-- name: SalidasDeVenta :many
-SELECT producto_id, lote_id, cantidad_base, costo_unitario, unidad_origen_id, cantidad_origen, factor FROM movimientos
- WHERE documento_id = $1 AND registrado_en = $2 AND tipo = 'SALIDA_VENTA' ORDER BY id
-`
-
-type SalidasDeVentaParams struct {
-	DocumentoID  uuid.UUID
-	RegistradoEn time.Time
-}
-
-type SalidasDeVentaRow struct {
-	ProductoID     uuid.UUID
-	LoteID         pgtype.UUID
-	CantidadBase   pgtype.Numeric
-	CostoUnitario  pgtype.Numeric
-	UnidadOrigenID pgtype.UUID
-	CantidadOrigen pgtype.Numeric
-	Factor         pgtype.Numeric
-}
-
-// registrado_en = creado_en del documento: así solo se lee su partición.
-func (q *Queries) SalidasDeVenta(ctx context.Context, arg SalidasDeVentaParams) ([]SalidasDeVentaRow, error) {
-	rows, err := q.db.Query(ctx, salidasDeVenta, arg.DocumentoID, arg.RegistradoEn)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SalidasDeVentaRow{}
-	for rows.Next() {
-		var i SalidasDeVentaRow
-		if err := rows.Scan(
-			&i.ProductoID,
-			&i.LoteID,
-			&i.CantidadBase,
-			&i.CostoUnitario,
-			&i.UnidadOrigenID,
-			&i.CantidadOrigen,
-			&i.Factor,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const ultimaReservaParaActualizar = `-- name: UltimaReservaParaActualizar :one

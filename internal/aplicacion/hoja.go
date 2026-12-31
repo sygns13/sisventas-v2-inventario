@@ -114,17 +114,24 @@ func (h *hoja) bloquear(ctx context.Context, tx Tx, productos, crear, lotes, ele
 			h.ponerExistencia(dominio.Existencia{ProductoID: p, EstablecimientoID: est})
 		}
 	}
-	if len(lotes)+len(elegir) > 0 {
-		ls, err := tx.LotesParaActualizar(ctx, est, unicos(lotes), unicos(elegir))
-		if err != nil {
-			return err
-		}
-		for _, l := range ls {
-			h.lotes[l.ID] = &l
-		}
+	if err := h.bloquearLotes(ctx, tx, lotes, elegir); err != nil {
+		return err
 	}
 	h.doc.CreadoEn, err = tx.Ahora(ctx)
 	h.hoy = dominio.FechaLima(h.doc.CreadoEn)
+	return err
+}
+
+// bloquearLotes: los de lotes y los que tienen disponible de los productos de
+// elegir. Siempre después de las existencias (INV-NF3).
+func (h *hoja) bloquearLotes(ctx context.Context, tx Tx, lotes, elegir []uuid.UUID) error {
+	if len(lotes)+len(elegir) == 0 {
+		return nil
+	}
+	ls, err := tx.LotesParaActualizar(ctx, h.doc.EstablecimientoID, unicos(lotes), unicos(elegir))
+	for _, l := range ls {
+		h.lotes[l.ID] = &l
+	}
 	return err
 }
 
@@ -172,6 +179,12 @@ func (h *hoja) mover(producto uuid.UUID, l *dominio.Lote, cantidad dominio.Decim
 	} else {
 		costo = e.CostoPromedio
 	}
+	return h.registrar(producto, l, cantidad, costo, origen)
+}
+
+// registrar aplica la variación con el promedio que ya tiene la existencia.
+func (h *hoja) registrar(producto uuid.UUID, l *dominio.Lote, cantidad dominio.Decimal, costo *dominio.Decimal, origen *dominio.Origen) error {
+	e := h.existencias[producto]
 	fisico, err := e.Fisico.Mas(cantidad)
 	if err != nil {
 		return err

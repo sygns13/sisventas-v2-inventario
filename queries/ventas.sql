@@ -32,9 +32,9 @@ SELECT id, tipo, establecimiento_id, referencia_numero, creado_en FROM documento
  WHERE referencia_tipo = 'VENTA' AND referencia_id = @venta_id::text AND tipo IN ('VENTA', 'REVERSION');
 
 -- registrado_en = creado_en del documento: así solo se lee su partición.
--- name: SalidasDeVenta :many
+-- name: MovimientosDeDocumento :many
 SELECT producto_id, lote_id, cantidad_base, costo_unitario, unidad_origen_id, cantidad_origen, factor FROM movimientos
- WHERE documento_id = @documento_id AND registrado_en = @registrado_en AND tipo = 'SALIDA_VENTA' ORDER BY id;
+ WHERE documento_id = @documento_id AND registrado_en = @registrado_en AND tipo = @tipo ORDER BY id;
 
 -- name: OmitirEvento :exec
 INSERT INTO eventos_omitidos (event_id, tenant_id, tipo) VALUES (@event_id, @tenant_id, @tipo) ON CONFLICT DO NOTHING;

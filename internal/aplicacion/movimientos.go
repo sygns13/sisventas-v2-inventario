@@ -264,16 +264,10 @@ func (h *hoja) ingresar(ctx context.Context, tx Tx, ls []lineaMov, codigos []Cod
 				continue
 			}
 			deEste[clave] = true
-			id, err := h.s.id()
-			if err != nil {
+			var err error
+			if lote, err = h.crearLote(l.ProductoID, l.codigo, l.vence, ordenes[l.ProductoID]); err != nil {
 				return err
 			}
-			// Empata con el último lote activo: a igual orden rige FEFO (R598).
-			lote = &dominio.Lote{
-				ID: id, ProductoID: l.ProductoID, EstablecimientoID: h.doc.EstablecimientoID, Codigo: l.codigo,
-				FechaIngreso: h.hoy, FechaVencimiento: l.vence, Orden: max(ordenes[l.ProductoID], 1), Activo: true,
-			}
-			h.lotes[id], h.nuevos[id] = lote, true
 		}
 		if err := h.mover(l.ProductoID, lote, l.base, l.costo, true, &l.origen); err != nil {
 			if !errors.Is(err, dominio.ErrRango) {
@@ -283,4 +277,19 @@ func (h *hoja) ingresar(ctx context.Context, tx Tx, ls []lineaMov, codigos []Cod
 		}
 	}
 	return nil
+}
+
+// crearLote en la hoja, sin existencias: las suma su ingreso. orden es el
+// mayor de los activos: a igual orden rige FEFO (R598).
+func (h *hoja) crearLote(producto uuid.UUID, codigo string, vence *dominio.Fecha, orden int) (*dominio.Lote, error) {
+	id, err := h.s.id()
+	if err != nil {
+		return nil, err
+	}
+	l := &dominio.Lote{
+		ID: id, ProductoID: producto, EstablecimientoID: h.doc.EstablecimientoID, Codigo: codigo,
+		FechaIngreso: h.hoy, FechaVencimiento: vence, Orden: max(orden, 1), Activo: true,
+	}
+	h.lotes[id], h.nuevos[id] = l, true
+	return l, nil
 }

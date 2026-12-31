@@ -94,8 +94,8 @@ func (t *txPG) DocumentosDeVenta(ctx context.Context, venta uuid.UUID) (map[domi
 	return out, err
 }
 
-func (t *txPG) SalidasDeVenta(ctx context.Context, d dominio.Documento) ([]dominio.Movimiento, error) {
-	fs, err := t.q.SalidasDeVenta(ctx, sqlc.SalidasDeVentaParams{DocumentoID: d.ID, RegistradoEn: d.CreadoEn})
+func (t *txPG) MovimientosDe(ctx context.Context, d dominio.Documento, tipo dominio.TipoMovimiento) ([]dominio.Movimiento, error) {
+	fs, err := t.q.MovimientosDeDocumento(ctx, sqlc.MovimientosDeDocumentoParams{DocumentoID: d.ID, RegistradoEn: d.CreadoEn, Tipo: string(tipo)})
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func (t *txPG) SalidasDeVenta(ctx context.Context, d dominio.Documento) ([]domin
 		if err != nil {
 			return nil, err
 		}
-		m := dominio.Movimiento{Tipo: dominio.SalidaVenta, ProductoID: f.ProductoID, EstablecimientoID: d.EstablecimientoID, LoteID: deUUID(f.LoteID), Cantidad: ns[0]}
+		m := dominio.Movimiento{Tipo: tipo, ProductoID: f.ProductoID, EstablecimientoID: d.EstablecimientoID, LoteID: deUUID(f.LoteID), Cantidad: ns[0]}
 		if m.Costo, err = deNumeric(f.CostoUnitario); err != nil {
 			return nil, err
 		}

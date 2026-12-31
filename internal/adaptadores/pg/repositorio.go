@@ -289,6 +289,7 @@ func (t *txPG) InsertarDocumento(ctx context.Context, d dominio.Documento) error
 	}
 	if r := d.Referencia; r != nil {
 		p.ReferenciaTipo, p.ReferenciaID, p.ReferenciaNumero = texto(r.Tipo), texto(r.ID), oNulo(r.Numero)
+		p.RecepcionID = aUUID(r.RecepcionID)
 	}
 	err := t.q.InsertarDocumento(ctx, p)
 	if err != nil || len(d.Movimientos) == 0 {

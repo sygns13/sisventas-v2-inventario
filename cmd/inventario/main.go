@@ -2,8 +2,8 @@
 //
 // Wiring: config → obs → verificador JWT (libs-go/auth, JWKS del IdP) →
 // migraciones (rol _owner) → pools _app y _relay → dos conexiones NATS (relay
-// y consumidores, R86) → HTTP + relay del outbox + consumidores (réplicas y
-// saga de venta) + jobs (particiones y expiración de reservas), hasta
+// y consumidores, R86) → HTTP + relay del outbox + consumidores (réplicas,
+// saga de venta y compras) + jobs (particiones y expiración de reservas), hasta
 // SIGINT/SIGTERM.
 //
 //	inventario                               sirve
@@ -156,6 +156,7 @@ func run() error {
 	g.Go(func() error { return natsapi.ConsumirOrganizacion(gctx, jsCons, poolApp) })
 	g.Go(func() error { return natsapi.ConsumirCatalogo(gctx, jsCons, poolApp) })
 	g.Go(func() error { return natsapi.ConsumirVentas(gctx, jsCons, poolApp, svc) })
+	g.Go(func() error { return natsapi.ConsumirCompras(gctx, jsCons, poolApp, svc) })
 	g.Go(func() error { return particiones.Correr(gctx, poolApp, cfg.Particiones) })
 	g.Go(func() error { return expiracion.Correr(gctx, repo, svc, cfg.Reservas) })
 	return g.Wait()

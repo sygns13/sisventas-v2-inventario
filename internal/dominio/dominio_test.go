@@ -100,6 +100,27 @@ func TestCostoPromedio(t *testing.T) {
 	}
 }
 
+func TestCostoPromedioSin(t *testing.T) {
+	for _, c := range []struct{ nombre, fisico, promedio, cantidad, costo, want string }{
+		{"deshace el ponderado", "40", "4.5", "30", "5", "3"},
+		{"sin stock lo conserva", "30", "5", "30", "4", "5"},
+		{"valor negativo lo conserva", "10", "15", "9", "20", "15"},
+		{"lo que queda no vale nada", "20", "5", "10", "10", "0"},
+		{"ingreso gratis", "20", "1.5", "10", "0", "3"},
+		{"redondeo HALF_UP", "4", "1", "1", "2", "0.666667"},
+		{"ingreso sin costo", "10", "3", "5", "", "3"},
+		{"sin promedio", "10", "", "5", "2", ""},
+		{"fuera de rango lo conserva", "2", "999999999999", "1.999999", "0", "999999999999"},
+	} {
+		t.Run(c.nombre, func(t *testing.T) {
+			got := CostoPromedioSin(dec(t, c.fisico), opc(t, c.promedio), dec(t, c.cantidad), opc(t, c.costo))
+			if want := opc(t, c.want); (got == nil) != (want == nil) || (got != nil && *got != *want) {
+				t.Fatalf("promedio %v, se esperaba %v", got, want)
+			}
+		})
+	}
+}
+
 func TestFecha(t *testing.T) {
 	for _, s := range []string{"", "2026-02-30", "2026-1-1", "30/12/2026", "0000-01-01", "2026-12-30T00:00:00Z"} {
 		if _, err := ParseFecha(s); err == nil {

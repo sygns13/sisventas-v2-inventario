@@ -49,16 +49,17 @@ var (
 
 // ventaJSON: lo que Inventario usa de los tres eventos.
 type ventaJSON struct {
-	VentaID           uuid.UUID        `json:"ventaId"`
-	EstablecimientoID uuid.UUID        `json:"establecimientoId"`
-	Lineas            []lineaVentaJSON `json:"lineas"`
+	VentaID           uuid.UUID   `json:"ventaId"`
+	EstablecimientoID uuid.UUID   `json:"establecimientoId"`
+	Lineas            []lineaJSON `json:"lineas"`
 	Comprobante       struct {
 		Serie  string `json:"serie"`
 		Numero int64  `json:"numero"`
 	} `json:"comprobante"`
 }
 
-type lineaVentaJSON struct {
+// lineaJSON: lo común a las líneas de una venta y de una compra.
+type lineaJSON struct {
 	LineaID      string    `json:"lineaId"`
 	ProductoID   uuid.UUID `json:"productoId"`
 	UnidadID     uuid.UUID `json:"unidadId"`
@@ -67,36 +68,45 @@ type lineaVentaJSON struct {
 	CantidadBase string    `json:"cantidadBase"`
 }
 
+// linea valida la línea; vistas son las anteriores del mismo evento.
+func (l lineaJSON) linea(vistas map[string]bool) (aplicacion.LineaEvento, error) {
+	le := aplicacion.LineaEvento{ID: l.LineaID, ProductoID: l.ProductoID, UnidadID: l.UnidadID}
+	if l.LineaID == "" || vistas[l.LineaID] {
+		return le, fmt.Errorf("lineaId %q vacío o repetido", l.LineaID)
+	}
+	vistas[l.LineaID] = true
+	if l.ProductoID == uuid.Nil || l.UnidadID == uuid.Nil {
+		return le, fmt.Errorf("línea %s sin productoId o unidadId", l.LineaID)
+	}
+	for _, c := range []struct {
+		campo, valor string
+		destino      *dominio.Decimal
+	}{{"cantidad", l.Cantidad, &le.Cantidad}, {"factor", l.Factor, &le.Factor}, {"cantidadBase", l.CantidadBase, &le.Base}} {
+		d, err := dominio.ParseDecimal(c.valor)
+		if err != nil || d == 0 {
+			return le, fmt.Errorf("línea %s: %s %q", l.LineaID, c.campo, c.valor)
+		}
+		*c.destino = d
+	}
+	// INV-R1: Inventario no vuelve a convertir, pero tampoco acepta otra cuenta.
+	if base, err := le.Cantidad.Por(le.Factor); err != nil || base != le.Base {
+		return le, fmt.Errorf("línea %s: cantidadBase %s no es %s × %s", l.LineaID, l.CantidadBase, l.Cantidad, l.Factor)
+	}
+	return le, nil
+}
+
 func (j ventaJSON) venta() (aplicacion.Venta, error) {
-	v := aplicacion.Venta{ID: j.VentaID, EstablecimientoID: j.EstablecimientoID, Lineas: make([]aplicacion.LineaVenta, 0, len(j.Lineas))}
+	v := aplicacion.Venta{ID: j.VentaID, EstablecimientoID: j.EstablecimientoID, Lineas: make([]aplicacion.LineaEvento, 0, len(j.Lineas))}
 	if j.EstablecimientoID == uuid.Nil || len(j.Lineas) == 0 {
 		return v, errors.New("sin establecimientoId o lineas")
 	}
 	vistas := make(map[string]bool, len(j.Lineas))
 	for _, l := range j.Lineas {
-		if l.LineaID == "" || vistas[l.LineaID] {
-			return v, fmt.Errorf("lineaId %q vacío o repetido", l.LineaID)
+		le, err := l.linea(vistas)
+		if err != nil {
+			return v, err
 		}
-		vistas[l.LineaID] = true
-		if l.ProductoID == uuid.Nil || l.UnidadID == uuid.Nil {
-			return v, fmt.Errorf("línea %s sin productoId o unidadId", l.LineaID)
-		}
-		lv := aplicacion.LineaVenta{ID: l.LineaID, ProductoID: l.ProductoID, UnidadID: l.UnidadID}
-		for _, c := range []struct {
-			campo, valor string
-			destino      *dominio.Decimal
-		}{{"cantidad", l.Cantidad, &lv.Cantidad}, {"factor", l.Factor, &lv.Factor}, {"cantidadBase", l.CantidadBase, &lv.Base}} {
-			d, err := dominio.ParseDecimal(c.valor)
-			if err != nil || d == 0 {
-				return v, fmt.Errorf("línea %s: %s %q", l.LineaID, c.campo, c.valor)
-			}
-			*c.destino = d
-		}
-		// INV-R1: Inventario no vuelve a convertir, pero tampoco acepta otra cuenta.
-		if base, err := lv.Cantidad.Por(lv.Factor); err != nil || base != lv.Base {
-			return v, fmt.Errorf("línea %s: cantidadBase %s no es %s × %s", l.LineaID, l.CantidadBase, l.Cantidad, l.Factor)
-		}
-		v.Lineas = append(v.Lineas, lv)
+		v.Lineas = append(v.Lineas, le)
 	}
 	return v, nil
 }
@@ -111,7 +121,7 @@ func Ventas(svc *aplicacion.Servicio) eventos.Handler {
 		if j.VentaID == uuid.Nil {
 			return eventos.Permanente(fmt.Errorf("%s sin ventaId", e.Type))
 		}
-		recibido := aplicacion.EventoRecibido{ID: e.ID, Tipo: e.Type}
+		recibido := aplicacion.EventoRecibido{ID: e.ID, Tipo: e.Type, Version: e.AggregateVersion}
 		if e.Type == TipoVentaAnulada {
 			return definitivo(pg.EnTxDeEvento(ctx, tx, e.TenantID, func(tx aplicacion.Tx) error {
 				return svc.AnularVenta(ctx, tx, recibido, j.VentaID)

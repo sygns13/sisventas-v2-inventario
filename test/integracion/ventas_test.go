@@ -46,13 +46,17 @@ func lineaVenta(id, unidad string, cantidad int) obj {
 // recibir aplica un evento de Ventas como lo hace el consumidor: una
 // transacción del tenant. Sin t.Fatal: se usa desde otras goroutines.
 func (a *api) recibir(ctx context.Context, pool *pgxpool.Pool, tipo string, venta uuid.UUID, d obj) error {
-	ev, err := eventos.Nuevo(tipo, venta, 1, con(obj{"ventaId": venta}, d))
+	return aplicarEvento(ctx, pool, a.ventas, tipo, venta, 1, con(obj{"ventaId": venta}, d))
+}
+
+func aplicarEvento(ctx context.Context, pool *pgxpool.Pool, fn eventos.Handler, tipo string, agregado uuid.UUID, version int64, d obj) error {
+	ev, err := eventos.Nuevo(tipo, agregado, version, d)
 	if err != nil {
 		return err
 	}
 	ev.ID, ev.TenantID = uuid.Must(uuid.NewV7()), tA
 	ctx = tenant.With(ctx, tA)
-	return datos.InTenantTx(ctx, pool, func(tx pgx.Tx) error { return a.ventas(ctx, tx, ev) })
+	return datos.InTenantTx(ctx, pool, func(tx pgx.Tx) error { return fn(ctx, tx, ev) })
 }
 
 // contarEventos del outbox por nombre.

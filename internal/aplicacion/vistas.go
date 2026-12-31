@@ -19,6 +19,7 @@ const (
 	TipoReservaLiberada      = "pe.sisventas.inventario.ReservaLiberada.v1"
 	TipoStockDescontado      = "pe.sisventas.inventario.StockDescontado.v1"
 	TipoDescuadre            = "pe.sisventas.inventario.DescuadreInventario.v1"
+	TipoReversionRechazada   = "pe.sisventas.inventario.ReversionIngresoRechazada.v1"
 )
 
 // DocumentoVista = DocumentoMovimiento de _tipos/inventario.
@@ -182,7 +183,7 @@ type InsuficienteVista struct {
 
 // LineaFaltanteVista = LineaFaltante de _tipos/inventario.
 type LineaFaltanteVista struct {
-	LineaID           string     `json:"lineaId"`
+	LineaID           string     `json:"lineaId,omitempty"`
 	ProductoID        uuid.UUID  `json:"productoId"`
 	EstablecimientoID uuid.UUID  `json:"establecimientoId"`
 	LoteID            *uuid.UUID `json:"loteId"`
@@ -213,4 +214,17 @@ type LineaDescontadaVista struct {
 	LoteID            *uuid.UUID `json:"loteId"`
 	CantidadBase      string     `json:"cantidadBase"`
 	CostoUnitario     *string    `json:"costoUnitario"`
+}
+
+// Motivos de ReversionIngresoRechazada.
+const (
+	MotivoStockInsuficiente   = "STOCK_INSUFICIENTE"
+	MotivoIngresoNoRegistrado = "INGRESO_NO_REGISTRADO"
+)
+
+// RechazadaVista = data de ReversionIngresoRechazada.
+type RechazadaVista struct {
+	CompraID uuid.UUID            `json:"compraId"`
+	Motivo   string               `json:"motivo"`
+	Lineas   []LineaFaltanteVista `json:"lineas"`
 }

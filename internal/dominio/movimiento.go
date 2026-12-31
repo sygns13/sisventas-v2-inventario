@@ -69,13 +69,24 @@ const (
 	FaltanteVenta TipoMovimiento = "FALTANTE_VENTA"
 )
 
-// ReferenciaVenta: Referencia.Tipo de los documentos de una venta.
-const ReferenciaVenta = "VENTA"
+// Movimientos de una compra.
+const (
+	IngresoCompra   TipoMovimiento = "INGRESO_COMPRA"
+	ReversionCompra TipoMovimiento = "REVERSION_COMPRA"
+)
+
+// Referencia.Tipo de los documentos de una venta o de una compra.
+const (
+	ReferenciaVenta  = "VENTA"
+	ReferenciaCompra = "COMPRA"
+)
 
 // Referencia de lo que originó un documento.
 type Referencia struct {
 	Tipo, ID string
 	Numero   string // visible: el comprobante, F001-00000412; vacío = sin número
+	// RecepcionID: solo en una compra, que se puede recibir más de una vez.
+	RecepcionID *uuid.UUID
 }
 
 // Movimiento: línea del kardex (INV-R3).

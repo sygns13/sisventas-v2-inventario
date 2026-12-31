@@ -11,12 +11,13 @@ import (
 type TipoDocumento string
 
 // Documentos que registra un usuario (TRANSFERENCIA llega en T6) y los que
-// origina una venta.
+// origina una venta o una compra.
 const (
 	Retiro       TipoDocumento = "RETIRO"
 	IngresoLibre TipoDocumento = "INGRESO_LIBRE"
 	Ajuste       TipoDocumento = "AJUSTE"
 	DocVenta     TipoDocumento = "VENTA"
+	DocCompra    TipoDocumento = "COMPRA"
 	DocReversion TipoDocumento = "REVERSION"
 )
 

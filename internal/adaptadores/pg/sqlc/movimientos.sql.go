@@ -185,9 +185,9 @@ func (q *Queries) GuardarLotes(ctx context.Context, lotes []byte) (int64, error)
 
 const insertarDocumento = `-- name: InsertarDocumento :exec
 INSERT INTO documentos_movimiento (id, tenant_id, tipo, establecimiento_id, motivo_codigo, motivo, referencia_tipo, referencia_id,
-       referencia_numero, es_conteo_inicial, creado_por, creado_en)
+       referencia_numero, recepcion_id, es_conteo_inicial, creado_por, creado_en)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-       $9, $10, $11, $12)
+       $9, $10, $11, $12, $13)
 `
 
 type InsertarDocumentoParams struct {
@@ -200,6 +200,7 @@ type InsertarDocumentoParams struct {
 	ReferenciaTipo    pgtype.Text
 	ReferenciaID      pgtype.Text
 	ReferenciaNumero  pgtype.Text
+	RecepcionID       pgtype.UUID
 	EsConteoInicial   bool
 	CreadoPor         pgtype.Text
 	CreadoEn          time.Time
@@ -216,6 +217,7 @@ func (q *Queries) InsertarDocumento(ctx context.Context, arg InsertarDocumentoPa
 		arg.ReferenciaTipo,
 		arg.ReferenciaID,
 		arg.ReferenciaNumero,
+		arg.RecepcionID,
 		arg.EsConteoInicial,
 		arg.CreadoPor,
 		arg.CreadoEn,

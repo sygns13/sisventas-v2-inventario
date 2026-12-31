@@ -18,11 +18,12 @@ import (
 type Venta struct {
 	ID, EstablecimientoID uuid.UUID
 	Comprobante           string // F001-00000412; solo al confirmar
-	Lineas                []LineaVenta
+	Lineas                []LineaEvento
 }
 
-// LineaVenta: cantidad en su unidad y ya convertida a unidad base.
-type LineaVenta struct {
+// LineaEvento de una venta o de una compra: cantidad en su unidad y ya
+// convertida a unidad base.
+type LineaEvento struct {
 	ID               string
 	ProductoID       uuid.UUID
 	UnidadID         uuid.UUID
@@ -30,7 +31,7 @@ type LineaVenta struct {
 	Base             dominio.Decimal
 }
 
-func (l LineaVenta) origen() dominio.Origen {
+func (l LineaEvento) origen() dominio.Origen {
 	return dominio.Origen{UnidadID: l.UnidadID, Cantidad: l.Cantidad, Factor: l.Factor}
 }
 
@@ -61,7 +62,7 @@ func (v Venta) coincide(r dominio.Reserva) bool {
 	return len(reservadas) == len(v.Lineas)
 }
 
-// seControla: solo con el inventario ACTIVO se atienden las ventas. En otro
+// seControla: solo con el inventario ACTIVO se atienden ventas y compras. En otro
 // estado el evento queda registrado como omitido (H-INV-09, R611).
 func (s *Servicio) seControla(ctx context.Context, tx Tx, ev EventoRecibido) (bool, error) {
 	estado, err := tx.EstadoInventario(ctx)
@@ -315,7 +316,7 @@ func (s *Servicio) reingresar(ctx context.Context, tx Tx, ev EventoRecibido, ven
 	if !ok {
 		return fmt.Errorf("aplicacion: la venta %s figura descontada y no tiene documento", venta)
 	}
-	ms, err := tx.SalidasDeVenta(ctx, salida)
+	ms, err := tx.MovimientosDe(ctx, salida, dominio.SalidaVenta)
 	if err != nil {
 		return err
 	}
@@ -492,7 +493,7 @@ func (h *hoja) loteDe(l dominio.LineaReserva) *dominio.Lote {
 
 // tomar elige de dónde sale una línea, sin aplicarlo: hay es lo que se puede
 // tomar, hasta lo pedido. Cada línea ve lo que dejaron las anteriores.
-func (h *hoja) tomar(l LineaVenta) (partes []dominio.Parte, hay dominio.Decimal) {
+func (h *hoja) tomar(l LineaEvento) (partes []dominio.Parte, hay dominio.Decimal) {
 	hay = min(l.Base, h.existencias[l.ProductoID].Disponible())
 	if h.productos[l.ProductoID].ControlaLotes {
 		partes, falta := dominio.Repartir(h.lotesDe(l.ProductoID), hay, h.hoy)
@@ -526,7 +527,7 @@ func (h *hoja) vender(linea string, producto uuid.UUID, p dominio.Parte, origen 
 }
 
 // faltar registra lo vendido que no había. No toca la existencia (R608).
-func (h *hoja) faltar(l LineaVenta, falta dominio.Decimal) error {
+func (h *hoja) faltar(l LineaEvento, falta dominio.Decimal) error {
 	id, err := h.s.id()
 	if err != nil {
 		return err
@@ -544,7 +545,7 @@ func (h *hoja) faltar(l LineaVenta, falta dominio.Decimal) error {
 	return nil
 }
 
-func faltante(l LineaVenta, establecimiento uuid.UUID, hay dominio.Decimal) LineaFaltanteVista {
+func faltante(l LineaEvento, establecimiento uuid.UUID, hay dominio.Decimal) LineaFaltanteVista {
 	return LineaFaltanteVista{LineaID: l.ID, ProductoID: l.ProductoID, EstablecimientoID: establecimiento, Solicitado: l.Base.String(), Disponible: hay.String()}
 }
 

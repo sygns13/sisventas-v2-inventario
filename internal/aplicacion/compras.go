@@ -183,11 +183,15 @@ func (h *hoja) ingresarCompra(ctx context.Context, tx Tx, c Compra, lotes []lote
 }
 
 // costosReposicion: el de cada unidad comprada; si se repite, el de su última
-// línea. Las demás unidades del producto no cambian.
+// línea. Las demás unidades del producto no cambian, ni la de una línea con
+// costo 0 (bonificación, R628).
 func costosReposicion(c Compra) []CostoReposicion {
 	var out []CostoReposicion
 	pos := map[uuid.UUID]int{}
 	for _, l := range c.Lineas {
+		if l.Costo == 0 {
+			continue
+		}
 		i, ok := pos[l.UnidadID]
 		if !ok {
 			i = len(out)

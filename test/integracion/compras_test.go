@@ -139,7 +139,12 @@ func TestCompra_Costos(t *testing.T) {
 	// La misma unidad dos veces: manda la última línea. El redondeo es por unidad base.
 	a.comprar(t, nuevaRecepcion(), lineaCompra("1", "SIN/CJ", 1, "50"), lineaCompra("2", "SIN/CJ", 1, "40"))
 	comprobar(t, "repetida", a.ver(t, verReposicion), "SIN/CJ 40 | SIN/UND 10.8")
-	comprobar(t, "costo por unidad base", a.ver(t, `SELECT trim_scale(costo_unitario)::text FROM movimientos WHERE tipo = 'INGRESO_COMPRA' AND costo_unitario < 5`), "3 | 3.333333 | 4.166667")
+	// Una bonificación baja el promedio, pero no toca el de reposición (R628), ni sola ni tras otra línea.
+	a.comprar(t, nuevaRecepcion(), lineaCompra("1", "FRA/UND", 5, "0"))
+	a.comprar(t, nuevaRecepcion(), lineaCompra("1", "FRA/UND", 5, "4"), lineaCompra("2", "FRA/UND", 10, "0.00"), lineaCompra("3", "SIN/UND", 1, "0"))
+	comprobar(t, "bonificación", a.ver(t, verReposicion), "FRA/UND 4 | SIN/CJ 40 | SIN/UND 10.8")
+	comprobar(t, "promedio con bonificación", a.ver(t, verExistencias+` WHERE p.codigo = 'FRA'`), "FRA 20/0 @1 v2")
+	comprobar(t, "costo por unidad base", a.ver(t, `SELECT trim_scale(costo_unitario)::text FROM movimientos WHERE tipo = 'INGRESO_COMPRA' AND costo_unitario BETWEEN 1 AND 5 AND producto_id = '`+ref(tA, "SIN")+`'`), "3 | 3.333333 | 4.166667")
 	a.cuadrar(t)
 }
 

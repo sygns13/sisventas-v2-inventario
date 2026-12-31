@@ -58,7 +58,7 @@ var Eventos = Copia{
 		"inventario/StockReservado.v1.schema.json", "inventario/StockInsuficiente.v1.schema.json",
 		"inventario/ReservaLiberada.v1.schema.json", "inventario/StockDescontado.v1.schema.json",
 		"inventario/DescuadreInventario.v1.schema.json", "inventario/ReversionIngresoRechazada.v1.schema.json",
-		"inventario/TransferenciaRegistrada.v1.schema.json",
+		"inventario/TransferenciaRegistrada.v1.schema.json", "inventario/EstadoInventarioActualizado.v1.schema.json",
 		"ventas/VentaPorConfirmar.v1.schema.json", "ventas/ejemplos/VentaPorConfirmar.v1.json",
 		"ventas/VentaConfirmada.v1.schema.json", "ventas/ejemplos/VentaConfirmada.v1.json",
 		"ventas/VentaAnulada.v1.schema.json", "ventas/ejemplos/VentaAnulada.v1.json",

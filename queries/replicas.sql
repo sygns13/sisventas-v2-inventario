@@ -40,7 +40,7 @@ WHERE r_establecimientos.version < EXCLUDED.version;
 -- Un tenant nuevo con el módulo encendido empieza INICIALIZANDO; también al reactivarlo (H-INV-09).
 -- Un snapshot no dice si hubo una reactivación: si el módulo sigue encendido no toca nada, ni la versión, para que
 -- los eventos pendientes de apagado y encendido se apliquen igual.
--- name: GuardarModulo :exec
+-- name: GuardarModulo :execrows
 INSERT INTO estado_tenant AS e (tenant_id, modulo_on, estado, modulo_version)
 VALUES (@tenant_id, @modulo_on, CASE WHEN @modulo_on THEN 'INICIALIZANDO' ELSE 'APAGADO' END, @modulo_version)
 ON CONFLICT (tenant_id) DO UPDATE

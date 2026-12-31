@@ -22,6 +22,7 @@ type Inventario interface {
 	ModificarLote(ctx context.Context, id uuid.UUID, version int, d dominio.DatosLote) (dominio.Lote, error)
 	OrdenarLotes(ctx context.Context, establecimiento, producto uuid.UUID, ids []uuid.UUID) error
 	DesactivarLote(ctx context.Context, id uuid.UUID) error
+	CerrarConteoInicial(ctx context.Context, actor string, establecimiento uuid.UUID, aceptarAvisos bool) (aplicacion.EstadoConteo, error)
 }
 
 type handlers struct {

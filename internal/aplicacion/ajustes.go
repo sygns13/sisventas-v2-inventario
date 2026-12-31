@@ -73,8 +73,15 @@ func (s *Servicio) RegistrarAjuste(ctx context.Context, actor string, d DatosAju
 				return err
 			}
 		}
-		res, err = h.guardar(ctx, tx)
-		return err
+		if res, err = h.guardar(ctx, tx); err != nil || !d.Inicial {
+			return err
+		}
+		// También lo que se contó sin diferencia, que no deja movimiento (R604).
+		contados := make([]Contado, len(d.Lineas))
+		for i, l := range d.Lineas {
+			contados[i] = Contado{ProductoID: l.ProductoID, LoteID: l.LoteID}
+		}
+		return tx.GuardarLineasConteo(ctx, d.EstablecimientoID, contados, h.doc.CreadoEn)
 	})
 	return res, err
 }

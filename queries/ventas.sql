@@ -36,9 +36,6 @@ SELECT id, tipo, establecimiento_id, referencia_numero, creado_en FROM documento
 SELECT producto_id, lote_id, cantidad_base, costo_unitario, unidad_origen_id, cantidad_origen, factor FROM movimientos
  WHERE documento_id = @documento_id AND registrado_en = @registrado_en AND tipo = @tipo ORDER BY id;
 
--- name: OmitirEvento :exec
-INSERT INTO eventos_omitidos (event_id, tenant_id, tipo) VALUES (@event_id, @tenant_id, @tipo) ON CONFLICT DO NOTHING;
-
 -- De todas las empresas (SECURITY DEFINER, 00003): fuera de una transacción de tenant.
 -- name: ReservasVencidas :many
 SELECT tenant_id::uuid AS tenant_id, id::uuid AS id FROM inventario_reservas_vencidas(@hasta::timestamptz, @maximo::integer);

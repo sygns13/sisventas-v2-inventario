@@ -14,7 +14,16 @@ import (
 type ConteoInicial struct {
 	TenantID          uuid.UUID
 	EstablecimientoID uuid.UUID
-	Cerrado           bool
+	CerradoEn         time.Time
+	CerradoPor        pgtype.Text
+}
+
+type ConteoInicialLinea struct {
+	TenantID          uuid.UUID
+	EstablecimientoID uuid.UUID
+	ProductoID        uuid.UUID
+	LoteID            pgtype.UUID
+	ContadoEn         time.Time
 }
 
 type CostosReposicion struct {
@@ -55,10 +64,13 @@ type EstadoTenant struct {
 }
 
 type EventosOmitido struct {
-	EventID    uuid.UUID
-	TenantID   uuid.UUID
-	Tipo       string
-	RecibidoEn time.Time
+	EventID           uuid.UUID
+	TenantID          uuid.UUID
+	Tipo              string
+	RecibidoEn        time.Time
+	ReferenciaID      pgtype.UUID
+	EstablecimientoID pgtype.UUID
+	Productos         []uuid.UUID
 }
 
 type Existencia struct {

@@ -78,6 +78,8 @@ func TestE2E_Borde(t *testing.T) {
 		{"almacenero con el cuerpo vacío", almacenero, "movimientos", http.StatusUnprocessableEntity},
 		{"transferencia de un vendedor", vendedor, "transferencias", http.StatusForbidden},
 		{"transferencia vacía", almacenero, "transferencias", http.StatusUnprocessableEntity},
+		{"cierre del conteo de un vendedor", vendedor, "conteo-inicial/" + uuid.NewString() + "/cerrar", http.StatusForbidden},
+		{"cierre sin conteo inicial en curso", almacenero, "conteo-inicial/" + uuid.NewString() + "/cerrar", http.StatusConflict},
 	} {
 		if e, ct := pedir(p.token, p.ruta); e != p.estado || ct != "application/problem+json" {
 			t.Errorf("%s = %d %s, se esperaba %d del servicio", p.nombre, e, ct, p.estado)

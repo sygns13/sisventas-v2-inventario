@@ -47,7 +47,7 @@ func (s *Servicio) RegistrarMovimiento(ctx context.Context, actor string, d Dato
 		return dominio.Documento{}, err
 	}
 	var res dominio.Documento
-	err = s.enTx(ctx, func(tx Tx, _ EstadoInventario) error {
+	err = s.enTx(ctx, func(tx Tx, estado EstadoInventario) error {
 		doc, err := s.nuevoDocumento(d.Tipo, actor, d.EstablecimientoID, d.MotivoCodigo, motivo)
 		if err != nil {
 			return err
@@ -94,7 +94,9 @@ func (s *Servicio) RegistrarMovimiento(ctx context.Context, actor string, d Dato
 		if err != nil {
 			return err
 		}
-		res, err = h.guardar(ctx, tx)
+		if res, err = h.guardar(ctx, tx); err == nil && estado == Inicializando && d.MotivoCodigo == dominio.MotivoStockInicial {
+			err = h.marcarInicial(ctx, tx)
+		}
 		return err
 	})
 	return res, err

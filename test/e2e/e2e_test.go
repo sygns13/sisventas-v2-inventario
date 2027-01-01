@@ -89,7 +89,8 @@ func TestE2E_Borde(t *testing.T) {
 
 func ejecutar(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	// Sin el contexto de la prueba: la limpieza corre cuando ya está cancelado.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Minute)
 	defer cancel()
 	b, err := exec.CommandContext(ctx, "docker", append([]string{"exec"}, args...)...).CombinedOutput()
 	return strings.TrimSpace(string(b)), err

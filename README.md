@@ -11,4 +11,5 @@ task e2e                          # contra el stack
 ```
 
 API: `https://app.sisventas.localhost/api/inventario` (contrato en `contratos/openapi/inventario.v1.yaml`).
-Guía de desarrollo: [CLAUDE.md](CLAUDE.md).
+Operación: [RUNBOOK.md](RUNBOOK.md). Guía de desarrollo: [CLAUDE.md](CLAUDE.md). CI: la e2e con el compose completo corre solo en
+`master` (o a mano con *Run workflow*).

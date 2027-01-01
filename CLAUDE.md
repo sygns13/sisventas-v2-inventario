@@ -1,10 +1,10 @@
 # CLAUDE.md — sisventas-v2/inventario
 
-Guía para Claude Code en este repo. Spec: [`../../.specs/07-inventario/`](../../.specs/07-inventario/) (requirements, design, tasks). Reglas generales y ADR: `../../.specs/README.md`, `../../.specs/adr/`. Generado desde `plataforma/templates/go-service` (01-plataforma T7).
+Guía para Claude Code en este repo. Spec: [`../../.specs/07-inventario/`](../../.specs/07-inventario/) (requirements, design, tasks). Reglas generales y ADR: `../../.specs/README.md`, `../../.specs/adr/`. **Operación: [`RUNBOOK.md`](RUNBOOK.md)**. Generado desde `plataforma/templates/go-service` (01-plataforma T7).
 
 ## Qué es
 
-Servicio Go `inventario` de la v2: REST bajo `/api/inventario` detrás de Traefik, PostgreSQL propio (database `inventario`, RLS por tenant), eventos por outbox → NATS (stream `INVENTARIO`). Dueño de existencias, lotes, reservas, kardex, transferencias y el estado del inventario por empresa. Hecho (T2): esquema, réplicas de Catálogo y Organización, job de particiones y contratos. Hecho (T3): movimientos libres, ajustes por conteo y lotes por REST. Hecho (T4): saga de venta (reserva, confirmación, expiración y reingreso). Hecho (T5): ingreso y reversión de compras. Hecho (T6): transferencias y guía de remisión. Hecho (T7): conteo inicial y estado del inventario. Hecho (T8): subgrafo GraphQL, aviso `stockActualizado` y gRPC.
+Servicio Go `inventario` de la v2: REST bajo `/api/inventario` detrás de Traefik, PostgreSQL propio (database `inventario`, RLS por tenant), eventos por outbox → NATS (stream `INVENTARIO`). Dueño de existencias, lotes, reservas, kardex, transferencias y el estado del inventario por empresa. Spec `07` completa (T1–T10): movimientos, ajustes y lotes por REST; saga de venta; compras; transferencias con guía de remisión; conteo inicial; subgrafo GraphQL, aviso `stockActualizado` y gRPC.
 
 ## Comandos
 
@@ -19,7 +19,7 @@ Requisitos: Go 1.26, Docker, `task`; repos hermanos `../libs-go` (go.mod: `repla
 - `task contratos:sync` — copia de `../contratos` los eventos, los proto (Catálogo, Organización y el propio) y el SDL del subgrafo, con manifiesto SHA-256; luego `task proto:gen` (stubs) y `task gql:gen` (gqlgen; `generado/sdl_test.go` detecta código viejo). `task contratos:verificar`.
 - `task up` — construye la imagen y levanta el servicio; con todo lo que necesita, `task up:inventario` en `../plataforma`. Logs: `task logs`.
 - `task replicas -- -tenant <uuid>` — pide los *snapshots* de esas empresas a Organización y Catálogo; las réplicas se llenan por eventos. Repetirlo es seguro.
-- `task e2e` — contra el stack: 401 en el borde; 404, 403 y 422 del servicio, y réplicas de una empresa **borradas y recargadas** desde los *snapshots*, iguales al origen. Requiere `task up:inventario`, los usuarios sintéticos (`task k6 -- semilla.js` en `../identidad`) y una empresa en Organización (`SV_E2E_TENANT`; por defecto, la última).
+- `task e2e` — contra el stack: 401 en el borde; 404, 403 y 422 del servicio, y réplicas de una empresa **borradas y recargadas** desde los *snapshots*, iguales al origen; y el flujo del almacenero (`TestE2E_Flujo`, con los eventos de la guía publicados por la prueba). Solo el flujo: `task e2e -- -run 'TestE2E_Flujo$'`; es lo que corre la CI, en `master` y a mano (R253). Requiere `task up:inventario`, los usuarios sintéticos (`task k6 -- semilla.js` en `../identidad`) y una empresa en Organización (`SV_E2E_TENANT`; por defecto, la última).
 - `gitleaks detect` — escaneo de secretos.
 
 ## Arquitectura (hexagonal, 01-plataforma design §6)

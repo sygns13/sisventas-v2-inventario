@@ -50,6 +50,8 @@ func (s *cat) SolicitarSnapshots(ctx context.Context, r *catalogopb.SolicitarSna
 	select {
 	case <-time.After(s.espera):
 	case <-ctx.Done():
+		// Un OK aquí podría llegar antes de que venza el plazo del cliente.
+		return nil, ctx.Err()
 	}
 	return &catalogopb.SolicitarSnapshotsResponse{EventosEncolados: 4}, nil
 }

@@ -23,7 +23,8 @@ type DatosTransferencia struct {
 
 // RegistrarTransferencia aplica POST /transferencias (H-INV-06): salida del
 // origen e ingreso en el destino en una sola transacción, sin estado "en
-// tránsito". Admite establecimientos inactivos (R175).
+// tránsito". Admite establecimientos inactivos (R175). El origen tiene que ser
+// del usuario; el destino, cualquiera de la empresa (H-INV-11).
 func (s *Servicio) RegistrarTransferencia(ctx context.Context, actor string, d DatosTransferencia) (dominio.Documento, error) {
 	motivo, lineas, guia, err := validarTransferencia(d)
 	if err != nil {
@@ -31,6 +32,9 @@ func (s *Servicio) RegistrarTransferencia(ctx context.Context, actor string, d D
 	}
 	var res dominio.Documento
 	err = s.enTx(ctx, func(tx Tx, _ EstadoInventario) error {
+		if err := exigirAsignados(ctx, tx, actor, d.OrigenID); err != nil {
+			return err
+		}
 		doc, err := s.nuevoDocumento(dominio.Transferencia, actor, d.OrigenID, "", motivo)
 		if err != nil {
 			return err

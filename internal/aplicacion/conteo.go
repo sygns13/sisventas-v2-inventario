@@ -96,6 +96,9 @@ func (s *Servicio) CerrarConteoInicial(ctx context.Context, actor string, establ
 		case estado != Inicializando:
 			return dominio.ErrSinConteoInicial
 		}
+		if err := exigirAsignados(ctx, tx, actor, establecimiento); err != nil {
+			return err
+		}
 		activo, existe, err := tx.EstablecimientoActivo(ctx, establecimiento)
 		switch {
 		case err != nil:

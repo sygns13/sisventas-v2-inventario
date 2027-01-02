@@ -78,6 +78,10 @@ var tablasTenant = []tablaTenant{
 	{nombre: "r_establecimientos", actualizar: "nombre = 'X'",
 		sembrar: `INSERT INTO r_establecimientos (tenant_id, id, codigo, codigo_sunat, nombre, direccion, ubigeo, es_almacen, activo, version)
 		          VALUES ('{T}', '{EST}', 'P01', '0000', 'Principal', 'Av. 1', '020101', true, true, 1)`},
+	{nombre: "r_usuarios", actualizar: "todos_establecimientos = true",
+		sembrar: `INSERT INTO r_usuarios (tenant_id, usuario_id, todos_establecimientos, activo, version) VALUES ('{T}', '{USU}', false, true, 1)`},
+	{nombre: "r_usuario_establecimientos", actualizar: "establecimiento_id = gen_random_uuid()",
+		sembrar: `INSERT INTO r_usuario_establecimientos (tenant_id, usuario_id, establecimiento_id) VALUES ('{T}', '{USU}', '{EST}')`},
 }
 
 // id determinista de una entidad ("LOT", "PRO"…) de un tenant.
@@ -86,7 +90,7 @@ func id(t uuid.UUID, entidad string) string { return uuid.NewSHA1(t, []byte(enti
 // sql reemplaza los marcadores con los ids del tenant (constantes de prueba).
 func sql(tid uuid.UUID, s string) string {
 	r := []string{"{T}", tid.String()}
-	for _, e := range []string{"PRO", "EST", "LOT", "RES", "VEN", "DOC", "UNI", "CAT"} {
+	for _, e := range []string{"PRO", "EST", "LOT", "RES", "VEN", "DOC", "UNI", "CAT", "USU"} {
 		r = append(r, "{"+e+"}", id(tid, e))
 	}
 	return strings.NewReplacer(r...).Replace(s)

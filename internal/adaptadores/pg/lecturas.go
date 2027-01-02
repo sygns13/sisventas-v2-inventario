@@ -37,6 +37,19 @@ func leer[T any](ctx context.Context, pool *pgxpool.Pool, fn func(q *sqlc.Querie
 	return out, err
 }
 
+func (l *Lector) AsignacionDe(ctx context.Context, usuario string) (aplicacion.Asignacion, error) {
+	return leer(ctx, l.pool, func(q *sqlc.Queries) (aplicacion.Asignacion, error) { return asignacion(ctx, q, usuario) })
+}
+
+// permitidos para el filtro SQL: nil (NULL) = todos. Si no los tiene todos,
+// nunca es nil, aunque no tenga ninguno.
+func permitidos(a aplicacion.Asignacion) []uuid.UUID {
+	if a.Todos {
+		return nil
+	}
+	return append([]uuid.UUID{}, a.Establecimientos...)
+}
+
 // pagina lee las filas y, solo si no se deduce de ellas, el total.
 func pagina[F, T any](ctx context.Context, l *Lector, t aplicacion.Tramo, convertir func([]F, error) ([]T, error),
 	filas func(q *sqlc.Queries) ([]F, error), contar func(q *sqlc.Queries) (int64, error)) (out []T, total int, err error) {
@@ -100,9 +113,9 @@ func existenciasPorClave(ctx context.Context, pool *pgxpool.Pool, claves []aplic
 	})
 }
 
-func (l *Lector) ExistenciasDeProductos(ctx context.Context, productos []uuid.UUID) ([]dominio.Existencia, error) {
+func (l *Lector) ExistenciasDeProductos(ctx context.Context, productos []uuid.UUID, de aplicacion.Asignacion) ([]dominio.Existencia, error) {
 	return leer(ctx, l.pool, func(q *sqlc.Queries) ([]dominio.Existencia, error) {
-		fs, err := q.ExistenciasDeProductos(ctx, productos)
+		fs, err := q.ExistenciasDeProductos(ctx, sqlc.ExistenciasDeProductosParams{Productos: productos, Permitidos: permitidos(de)})
 		return existencias(fs, err, func(x sqlc.ExistenciasDeProductosRow) sqlc.ExistenciasPorClaveRow {
 			return sqlc.ExistenciasPorClaveRow(x)
 		})
@@ -161,7 +174,7 @@ func (l *Lector) Lotes(ctx context.Context, f aplicacion.FiltroLotes) ([]dominio
 	}
 	p := sqlc.ContarLotesParams{
 		EstablecimientoID: aUUID(f.EstablecimientoID), ProductoID: aUUID(f.ProductoID), ConStock: f.ConStock,
-		SinVencimiento: f.SinVencimiento, VenceDesde: desde, VenceHasta: hasta,
+		SinVencimiento: f.SinVencimiento, VenceDesde: desde, VenceHasta: hasta, Permitidos: permitidos(f.De),
 	}
 	if f.Activo != nil {
 		p.Activo = pgtype.Bool{Bool: *f.Activo, Valid: true}
@@ -169,7 +182,7 @@ func (l *Lector) Lotes(ctx context.Context, f aplicacion.FiltroLotes) ([]dominio
 	return pagina(ctx, l, f.Tramo, aLotes, func(q *sqlc.Queries) ([]sqlc.Lote, error) {
 		return q.LotesPagina(ctx, sqlc.LotesPaginaParams{
 			EstablecimientoID: p.EstablecimientoID, ProductoID: p.ProductoID, Activo: p.Activo, ConStock: p.ConStock, SinVencimiento: p.SinVencimiento,
-			VenceDesde: desde, VenceHasta: hasta, Limite: entero(f.Limite), Desde: entero(f.Desde),
+			VenceDesde: desde, VenceHasta: hasta, Permitidos: p.Permitidos, Limite: entero(f.Limite), Desde: entero(f.Desde),
 		})
 	}, func(q *sqlc.Queries) (int64, error) { return q.ContarLotes(ctx, p) })
 }
@@ -181,11 +194,13 @@ func (l *Lector) LotesPorID(ctx context.Context, ids []uuid.UUID) ([]dominio.Lot
 func (l *Lector) Movimientos(ctx context.Context, f aplicacion.FiltroMovimientos) ([]aplicacion.MovimientoKardex, int, error) {
 	p := sqlc.ContarMovimientosParams{
 		RegistradoDesde: f.Rango.Desde, RegistradoHasta: f.Hasta, EstablecimientoID: aUUID(f.EstablecimientoID), ProductoID: aUUID(f.ProductoID), Tipos: f.Tipos,
+		Permitidos: permitidos(f.De),
 	}
 	return pagina(ctx, l, f.Tramo, aKardex, func(q *sqlc.Queries) ([]sqlc.Movimiento, error) {
 		return q.MovimientosPagina(ctx, sqlc.MovimientosPaginaParams{
 			RegistradoDesde: p.RegistradoDesde, RegistradoHasta: p.RegistradoHasta, EstablecimientoID: p.EstablecimientoID, ProductoID: p.ProductoID, Tipos: p.Tipos,
-			Limite: entero(f.Limite), Desde: entero(f.Tramo.Desde),
+			Permitidos: p.Permitidos,
+			Limite:     entero(f.Limite), Desde: entero(f.Tramo.Desde),
 		})
 	}, func(q *sqlc.Queries) (int64, error) { return q.ContarMovimientos(ctx, p) })
 }
@@ -272,11 +287,13 @@ func (l *Lector) DocumentosDelDia(ctx context.Context, establecimiento uuid.UUID
 func (l *Lector) Transferencias(ctx context.Context, f aplicacion.FiltroTransferencias) ([]dominio.Documento, int, error) {
 	p := sqlc.ContarTransferenciasParams{
 		CreadoDesde: f.Rango.Desde, CreadoHasta: f.Hasta, EstablecimientoID: aUUID(f.EstablecimientoID), EstadoGuia: aTexto((*string)(f.EstadoGuia)),
+		Permitidos: permitidos(f.De),
 	}
 	return pagina(ctx, l, f.Tramo, aDocumentos, func(q *sqlc.Queries) ([]sqlc.DocumentosMovimiento, error) {
 		return q.TransferenciasPagina(ctx, sqlc.TransferenciasPaginaParams{
 			CreadoDesde: p.CreadoDesde, CreadoHasta: p.CreadoHasta, EstablecimientoID: p.EstablecimientoID, EstadoGuia: p.EstadoGuia,
-			Limite: entero(f.Limite), Desde: entero(f.Tramo.Desde),
+			Permitidos: p.Permitidos,
+			Limite:     entero(f.Limite), Desde: entero(f.Tramo.Desde),
 		})
 	}, func(q *sqlc.Queries) (int64, error) { return q.ContarTransferencias(ctx, p) })
 }

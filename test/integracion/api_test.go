@@ -112,6 +112,7 @@ func ref(tid uuid.UUID, nombre string) string {
 
 func (a *api) sembrarReplicas(t *testing.T, tid uuid.UUID) {
 	t.Helper()
+	a.sql(t, tid, `INSERT INTO r_usuarios (tenant_id, usuario_id, todos_establecimientos, activo, version) VALUES ('{T}', $1, true, true, 1)`, subTodos)
 	a.sql(t, tid, `INSERT INTO estado_tenant (tenant_id, modulo_on, estado, modulo_version) VALUES ('{T}', true, 'ACTIVO', 1)`)
 	for _, e := range []struct {
 		n      string
@@ -144,8 +145,14 @@ func (a *api) sql(t *testing.T, tid uuid.UUID, s string, args ...any) {
 	}
 }
 
-func (a *api) token(tid uuid.UUID) string {
-	return a.idp.Firmar(a.idp.Usuario(tid, "almacenero").Con("sub", "sub-almacenero"))
+// subTodos: el usuario de las pruebas, con todos los establecimientos en las
+// dos empresas. Los de asignados_test.go tienen los suyos.
+const subTodos = "sub-almacenero"
+
+func (a *api) token(tid uuid.UUID) string { return a.tokenDe(tid, subTodos, "almacenero") }
+
+func (a *api) tokenDe(tid uuid.UUID, sub string, roles ...string) string {
+	return a.idp.Firmar(a.idp.Usuario(tid, roles...).Con("sub", sub))
 }
 
 type resp struct {

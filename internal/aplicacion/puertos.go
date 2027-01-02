@@ -31,6 +31,8 @@ type Repositorio interface {
 // Tx: lo que los casos de uso hacen dentro de una transacción. Los métodos
 // …ParaActualizar bloquean las filas hasta el fin de la transacción.
 type Tx interface {
+	Asignaciones
+
 	// EstadoInventario del tenant. INICIALIZANDO lo devuelve con la fila
 	// bloqueada en modo compartido: no cambia hasta el fin de la transacción. Va
 	// antes que cualquier otro bloqueo.
@@ -60,6 +62,8 @@ type Tx interface {
 	CodigosLoteEnUso(ctx context.Context, establecimiento uuid.UUID, codigos []CodigoLote, excluir uuid.UUID) (map[CodigoLote]bool, error)
 	// LoteParaActualizar devuelve dominio.ErrNoEncontrado si no existe en el tenant.
 	LoteParaActualizar(ctx context.Context, id uuid.UUID) (dominio.Lote, error)
+	// EstablecimientosDeLotes: los de esos lotes, sin repetir.
+	EstablecimientosDeLotes(ctx context.Context, lotes []uuid.UUID) ([]uuid.UUID, error)
 	LotesActivosParaActualizar(ctx context.Context, establecimiento, producto uuid.UUID) ([]dominio.Lote, error)
 
 	InsertarLotes(ctx context.Context, ls []dominio.Lote) error

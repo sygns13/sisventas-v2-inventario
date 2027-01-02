@@ -19,9 +19,9 @@ type Inventario interface {
 	RegistrarMovimiento(ctx context.Context, actor string, d aplicacion.DatosMovimiento) (dominio.Documento, error)
 	RegistrarAjuste(ctx context.Context, actor string, d aplicacion.DatosAjuste) (dominio.Documento, error)
 	RegistrarTransferencia(ctx context.Context, actor string, d aplicacion.DatosTransferencia) (dominio.Documento, error)
-	ModificarLote(ctx context.Context, id uuid.UUID, version int, d dominio.DatosLote) (dominio.Lote, error)
-	OrdenarLotes(ctx context.Context, establecimiento, producto uuid.UUID, ids []uuid.UUID) error
-	DesactivarLote(ctx context.Context, id uuid.UUID) error
+	ModificarLote(ctx context.Context, actor string, id uuid.UUID, version int, d dominio.DatosLote) (dominio.Lote, error)
+	OrdenarLotes(ctx context.Context, actor string, establecimiento, producto uuid.UUID, ids []uuid.UUID) error
+	DesactivarLote(ctx context.Context, actor string, id uuid.UUID) error
 	CerrarConteoInicial(ctx context.Context, actor string, establecimiento uuid.UUID, aceptarAvisos bool) (aplicacion.EstadoConteo, error)
 }
 

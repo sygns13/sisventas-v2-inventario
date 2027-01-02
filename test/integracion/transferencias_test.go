@@ -374,7 +374,7 @@ func TestTransferencia_SinDeadlocks(t *testing.T) {
 				slices.Reverse(mias)
 			}
 			for range 8 {
-				_, err := svc.RegistrarTransferencia(ctx, "x", aplicacion.DatosTransferencia{OrigenID: id(de), DestinoID: id(hacia), Lineas: mias})
+				_, err := svc.RegistrarTransferencia(ctx, subTodos, aplicacion.DatosTransferencia{OrigenID: id(de), DestinoID: id(hacia), Lineas: mias})
 				admisible(err)
 			}
 		})
@@ -382,7 +382,7 @@ func TestTransferencia_SinDeadlocks(t *testing.T) {
 	for i := range 8 {
 		wg.Go(func() {
 			for range 4 {
-				_, err := svc.RegistrarMovimiento(ctx, "x", aplicacion.DatosMovimiento{Tipo: dominio.Retiro, EstablecimientoID: id([]string{"EST", "EST2"}[i%2]), MotivoCodigo: "MERMA",
+				_, err := svc.RegistrarMovimiento(ctx, subTodos, aplicacion.DatosMovimiento{Tipo: dominio.Retiro, EstablecimientoID: id([]string{"EST", "EST2"}[i%2]), MotivoCodigo: "MERMA",
 					Lineas: []aplicacion.LineaMovimiento{{ProductoID: id("LOT"), ProductoUnidadID: id("LOT/UND"), Cantidad: "1"}, {ProductoID: id("SIN"), ProductoUnidadID: id("SIN/UND"), Cantidad: "1"}}})
 				admisible(err)
 				v := nuevaVenta()

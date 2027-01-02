@@ -48,6 +48,9 @@ func (s *Servicio) RegistrarMovimiento(ctx context.Context, actor string, d Dato
 	}
 	var res dominio.Documento
 	err = s.enTx(ctx, func(tx Tx, estado EstadoInventario) error {
+		if err := exigirAsignados(ctx, tx, actor, d.EstablecimientoID); err != nil {
+			return err
+		}
 		doc, err := s.nuevoDocumento(d.Tipo, actor, d.EstablecimientoID, d.MotivoCodigo, motivo)
 		if err != nil {
 			return err

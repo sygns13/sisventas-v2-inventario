@@ -146,6 +146,10 @@ func escribirError(w http.ResponseWriter, r *http.Request, err error) {
 		problem.Write(w, r, problem.BadRequest(string(pet)))
 	case errors.Is(err, dominio.ErrNoEncontrado):
 		problem.Write(w, r, problem.NotFound("Recurso no encontrado."))
+	case errors.Is(err, dominio.ErrNoAsignado):
+		problem.Write(w, r, problem.Forbidden(aplicacion.MsgNoAsignado))
+	case errors.Is(err, dominio.ErrSinPerfil):
+		problem.Write(w, r, problem.Forbidden(aplicacion.MsgSinPerfil))
 	case errors.Is(err, dominio.ErrModuloApagado):
 		problem.Write(w, r, problem.Conflict("El módulo Inventario está desactivado en esta empresa."))
 	case errors.Is(err, dominio.ErrSinConteoInicial):

@@ -36,6 +36,9 @@ func (s *Servicio) RegistrarAjuste(ctx context.Context, actor string, d DatosAju
 	}
 	var res dominio.Documento
 	err = s.enTx(ctx, func(tx Tx, estado EstadoInventario) error {
+		if err := exigirAsignados(ctx, tx, actor, d.EstablecimientoID); err != nil {
+			return err
+		}
 		if d.Inicial && estado != Inicializando {
 			return dominio.Validacion("inicial", "Solo mientras el inventario está en conteo inicial.")
 		}

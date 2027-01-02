@@ -3,6 +3,7 @@ package graphqlapi
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/99designs/gqlgen/graphql"
@@ -91,6 +92,8 @@ func claveDe(e dominio.Existencia) aplicacion.ClaveExistencia {
 // cargadores: DataLoader por petición. El caché dura lo que la petición; el
 // tenant es el de su contexto (ADR-005).
 type cargadores struct {
+	// asignacion del usuario (H-INV-11): se lee una vez, la primera que hace falta.
+	asignacion  func() (aplicacion.Asignacion, error)
 	existencias cargador[aplicacion.ClaveExistencia, *dominio.Existencia]
 	porProducto cargador[uuid.UUID, []dominio.Existencia]
 	// lotes de cada existencia: todos y solo los vigentes.
@@ -100,7 +103,8 @@ type cargadores struct {
 	movimientos     cargador[uuid.UUID, []aplicacion.MovimientoKardex] // por documento
 }
 
-func nuevosCargadores(c *aplicacion.Consultas) *cargadores {
+func nuevosCargadores(ctx context.Context, c *aplicacion.Consultas) *cargadores {
+	asignacion := sync.OnceValues(func() (aplicacion.Asignacion, error) { return c.Asignacion(ctx, usuario(ctx)) })
 	l := c.Lecturas()
 	lotes := func(vigentes bool) cargador[aplicacion.ClaveExistencia, []dominio.Lote] {
 		return nuevoCargador(func(ctx context.Context, ks []aplicacion.ClaveExistencia) (map[aplicacion.ClaveExistencia][]dominio.Lote, error) {
@@ -111,12 +115,17 @@ func nuevosCargadores(c *aplicacion.Consultas) *cargadores {
 		})
 	}
 	return &cargadores{
+		asignacion: asignacion,
 		existencias: nuevoCargador(func(ctx context.Context, ks []aplicacion.ClaveExistencia) (map[aplicacion.ClaveExistencia]*dominio.Existencia, error) {
 			es, err := l.Existencias(ctx, ks)
 			return porClave(es, err, claveDe)
 		}),
 		porProducto: nuevoCargador(func(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]dominio.Existencia, error) {
-			es, err := l.ExistenciasDeProductos(ctx, ids)
+			de, err := asignacion()
+			if err != nil {
+				return nil, err
+			}
+			es, err := l.ExistenciasDeProductos(ctx, ids, de)
 			return agrupar(es, err, func(e dominio.Existencia) uuid.UUID { return e.ProductoID })
 		}),
 		lotes: lotes(false), vigentes: lotes(true),
@@ -140,7 +149,7 @@ type claveCargadores struct{}
 // conCargadores pone DataLoader nuevos en el contexto de cada petición.
 func conCargadores(c *aplicacion.Consultas, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), claveCargadores{}, nuevosCargadores(c))))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), claveCargadores{}, nuevosCargadores(r.Context(), c))))
 	})
 }
 
@@ -194,6 +203,9 @@ func precargarProductos(ctx context.Context, ps []*modelo.Producto) {
 		s, _ := argumentos(ctx, f)["establecimientoId"].(string)
 		id, err := uuid.Parse(s)
 		if err != nil {
+			continue
+		}
+		if de, err := c.asignacion(); err != nil || !de.Permite(id) {
 			continue
 		}
 		for _, p := range ps {

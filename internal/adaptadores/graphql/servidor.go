@@ -94,6 +94,10 @@ func clasificar(err error) (codigo, mensaje string) {
 		return CodigoProhibido, "Esta operación requiere una empresa activa."
 	case errors.Is(err, auth.ErrPermiso):
 		return CodigoProhibido, "No tiene permiso para esta operación."
+	case errors.Is(err, dominio.ErrNoAsignado):
+		return CodigoProhibido, aplicacion.MsgNoAsignado
+	case errors.Is(err, dominio.ErrSinPerfil):
+		return CodigoProhibido, aplicacion.MsgSinPerfil
 	case errors.As(err, &val):
 		return CodigoEntrada, mensajeValidacion(val)
 	}
@@ -117,6 +121,21 @@ func mensajeValidacion(v *dominio.ErrValidacion) string {
 
 // leer: inventario:leer, en cada consulta y en _entities (requirements §5.1).
 func leer(ctx context.Context) error { return auth.Autorizar(ctx, permisos.Leer) }
+
+// leerAsignados: inventario:leer y los establecimientos del usuario, para las
+// consultas por establecimiento (H-INV-11).
+func leerAsignados(ctx context.Context) (aplicacion.Asignacion, error) {
+	if err := leer(ctx); err != nil {
+		return aplicacion.Asignacion{}, err
+	}
+	return cargadoresDe(ctx).asignacion()
+}
+
+// usuario del token.
+func usuario(ctx context.Context) aplicacion.Usuario {
+	p, _ := auth.FromContext(ctx)
+	return aplicacion.Usuario{ID: p.Sub, LeeTodos: p.Tiene(permisos.RolReportes)}
+}
 
 // costo: nil para quien no tiene inventario:costos (R647).
 func costo(ctx context.Context, d *dominio.Decimal) *dominio.Decimal {

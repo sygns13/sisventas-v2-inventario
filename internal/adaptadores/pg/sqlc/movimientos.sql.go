@@ -25,6 +25,27 @@ func (q *Queries) Ahora(ctx context.Context) (time.Time, error) {
 	return ahora, err
 }
 
+const asignacionDeUsuario = `-- name: AsignacionDeUsuario :one
+SELECT u.todos_establecimientos,
+       ARRAY(SELECT e.establecimiento_id FROM r_usuario_establecimientos e
+              WHERE e.tenant_id = u.tenant_id AND e.usuario_id = u.usuario_id)::uuid[] AS establecimientos
+  FROM r_usuarios u WHERE u.usuario_id = $1 AND u.activo
+`
+
+type AsignacionDeUsuarioRow struct {
+	TodosEstablecimientos bool
+	Establecimientos      []uuid.UUID
+}
+
+// Sin filas: el usuario no está en la réplica o está inactivo. En una sola sentencia, para no mezclar el usuario con los
+// establecimientos de otra versión.
+func (q *Queries) AsignacionDeUsuario(ctx context.Context, usuarioID string) (AsignacionDeUsuarioRow, error) {
+	row := q.db.QueryRow(ctx, asignacionDeUsuario, usuarioID)
+	var i AsignacionDeUsuarioRow
+	err := row.Scan(&i.TodosEstablecimientos, &i.Establecimientos)
+	return i, err
+}
+
 const codigosLoteEnUso = `-- name: CodigosLoteEnUso :many
 SELECT DISTINCT c.producto_id::uuid AS producto_id, c.codigo::text AS codigo
   FROM jsonb_to_recordset($1::jsonb) AS c(producto_id uuid, codigo text)
@@ -89,6 +110,30 @@ func (q *Queries) EstablecimientoActivo(ctx context.Context, id uuid.UUID) (bool
 	var activo bool
 	err := row.Scan(&activo)
 	return activo, err
+}
+
+const establecimientosDeLotes = `-- name: EstablecimientosDeLotes :many
+SELECT DISTINCT establecimiento_id FROM lotes WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) EstablecimientosDeLotes(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, establecimientosDeLotes, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var establecimiento_id uuid.UUID
+		if err := rows.Scan(&establecimiento_id); err != nil {
+			return nil, err
+		}
+		items = append(items, establecimiento_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const estadoInventario = `-- name: EstadoInventario :one

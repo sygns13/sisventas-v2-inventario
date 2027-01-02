@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Errores de dominio; los adaptadores los traducen (HTTP: 404, 409, 412, 422).
+// Errores de dominio; los adaptadores los traducen (HTTP: 403, 404, 409, 412, 422).
 var (
 	// ErrNoEncontrado: el recurso no existe en el tenant (de otro tenant
 	// también: RLS no lo ve).
@@ -18,6 +18,10 @@ var (
 	ErrModuloApagado = errors.New("módulo desactivado")
 	// ErrSinConteoInicial: el inventario no está INICIALIZANDO.
 	ErrSinConteoInicial = errors.New("sin conteo inicial en curso")
+	// ErrNoAsignado: el usuario no tiene asignado el establecimiento (INV-R9).
+	ErrNoAsignado = errors.New("establecimiento no asignado")
+	// ErrSinPerfil: el usuario no está en la réplica o está inactivo (R685).
+	ErrSinPerfil = errors.New("usuario sin perfil activo")
 )
 
 // Errores acumula mensajes por campo (nombres del contrato REST, camelCase).

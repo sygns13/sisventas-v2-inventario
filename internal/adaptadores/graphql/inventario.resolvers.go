@@ -68,6 +68,13 @@ func (r *productoResolver) Existencias(ctx context.Context, obj *modelo.Producto
 	if err != nil {
 		return nil, err
 	}
+	de, err := cargadoresDe(ctx).asignacion()
+	if err == nil {
+		err = de.Exigir(id)
+	}
+	if err != nil {
+		return nil, err
+	}
 	e, err := cargadoresDe(ctx).existencias.uno(ctx, aplicacion.ClaveExistencia{ProductoID: obj.ID, EstablecimientoID: id})
 	if e == nil || err != nil {
 		return nil, err
@@ -83,11 +90,12 @@ func (r *productoResolver) ExistenciasPorEstablecimiento(ctx context.Context, ob
 
 // Inventario is the resolver for the inventario field.
 func (r *queryResolver) Inventario(ctx context.Context, establecimientoID string, estado *dominio.EstadoStock, categoriaID *string, marcaID *string, buscar *string, pagina *int, tamano *int) (*generado.ExistenciasPagina, error) {
-	if err := leer(ctx); err != nil {
+	de, err := leerAsignados(ctx)
+	if err != nil {
 		return nil, err
 	}
 	p := pedidoPagina(pagina, tamano)
-	es, total, err := r.c.Inventario(ctx, aplicacion.PedidoInventario{
+	es, total, err := r.c.Inventario(ctx, de, aplicacion.PedidoInventario{
 		PedidoPagina: p, EstablecimientoID: establecimientoID, Estado: estado, CategoriaID: categoriaID, MarcaID: marcaID, Buscar: buscar,
 	})
 	if err != nil {
@@ -99,20 +107,22 @@ func (r *queryResolver) Inventario(ctx context.Context, establecimientoID string
 
 // ConteosPorEstado is the resolver for the conteosPorEstado field.
 func (r *queryResolver) ConteosPorEstado(ctx context.Context, establecimientoID string) (*aplicacion.ConteosEstado, error) {
-	if err := leer(ctx); err != nil {
+	de, err := leerAsignados(ctx)
+	if err != nil {
 		return nil, err
 	}
-	c, err := r.c.ConteosPorEstado(ctx, establecimientoID)
+	c, err := r.c.ConteosPorEstado(ctx, de, establecimientoID)
 	return &c, err
 }
 
 // Lotes is the resolver for the lotes field.
 func (r *queryResolver) Lotes(ctx context.Context, establecimientoID *string, productoID *string, situacion *dominio.SituacionLote, activo *bool, conStock *bool, pagina *int, tamano *int) (*generado.LotePagina, error) {
-	if err := leer(ctx); err != nil {
+	de, err := leerAsignados(ctx)
+	if err != nil {
 		return nil, err
 	}
 	p := pedidoPagina(pagina, tamano)
-	ls, total, err := r.c.Lotes(ctx, aplicacion.PedidoLotes{
+	ls, total, err := r.c.Lotes(ctx, de, aplicacion.PedidoLotes{
 		PedidoPagina: p, EstablecimientoID: establecimientoID, ProductoID: productoID, Situacion: situacion, Activo: activo, ConStock: valor(conStock, false),
 	})
 	if err != nil {
@@ -123,11 +133,12 @@ func (r *queryResolver) Lotes(ctx context.Context, establecimientoID *string, pr
 
 // Movimientos is the resolver for the movimientos field.
 func (r *queryResolver) Movimientos(ctx context.Context, establecimientoID *string, productoID *string, tipo []dominio.TipoMovimiento, desde *dominio.Fecha, hasta *dominio.Fecha, pagina *int, tamano *int) (*generado.MovimientoPagina, error) {
-	if err := leer(ctx); err != nil {
+	de, err := leerAsignados(ctx)
+	if err != nil {
 		return nil, err
 	}
 	p := pedidoPagina(pagina, tamano)
-	ks, total, err := r.c.Movimientos(ctx, aplicacion.PedidoMovimientos{
+	ks, total, err := r.c.Movimientos(ctx, de, aplicacion.PedidoMovimientos{
 		PedidoPagina: p, EstablecimientoID: establecimientoID, ProductoID: productoID, Tipos: tipo, Desde: desde, Hasta: hasta,
 	})
 	if err != nil {
@@ -140,11 +151,12 @@ func (r *queryResolver) Movimientos(ctx context.Context, establecimientoID *stri
 
 // MovimientosHoy is the resolver for the movimientosHoy field.
 func (r *queryResolver) MovimientosHoy(ctx context.Context, establecimientoID string, pagina *int, tamano *int) (*generado.DocumentoMovimientoPagina, error) {
-	if err := leer(ctx); err != nil {
+	de, err := leerAsignados(ctx)
+	if err != nil {
 		return nil, err
 	}
 	p := pedidoPagina(pagina, new(valor(tamano, 20)))
-	ds, total, err := r.c.MovimientosHoy(ctx, establecimientoID, p)
+	ds, total, err := r.c.MovimientosHoy(ctx, de, establecimientoID, p)
 	if err != nil {
 		return nil, err
 	}
@@ -155,11 +167,12 @@ func (r *queryResolver) MovimientosHoy(ctx context.Context, establecimientoID st
 
 // Transferencias is the resolver for the transferencias field.
 func (r *queryResolver) Transferencias(ctx context.Context, establecimientoID *string, desde *dominio.Fecha, hasta *dominio.Fecha, estadoGuia *dominio.EstadoGuia, pagina *int, tamano *int) (*generado.TransferenciaPagina, error) {
-	if err := leer(ctx); err != nil {
+	de, err := leerAsignados(ctx)
+	if err != nil {
 		return nil, err
 	}
 	p := pedidoPagina(pagina, tamano)
-	ds, total, err := r.c.Transferencias(ctx, aplicacion.PedidoTransferencias{
+	ds, total, err := r.c.Transferencias(ctx, de, aplicacion.PedidoTransferencias{
 		PedidoPagina: p, EstablecimientoID: establecimientoID, Desde: desde, Hasta: hasta, EstadoGuia: estadoGuia,
 	})
 	if err != nil {

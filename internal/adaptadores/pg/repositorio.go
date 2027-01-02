@@ -97,6 +97,22 @@ type txPG struct {
 
 var _ aplicacion.Tx = (*txPG)(nil)
 
+func (t *txPG) AsignacionDe(ctx context.Context, usuario string) (aplicacion.Asignacion, error) {
+	return asignacion(ctx, t.q, usuario)
+}
+
+func asignacion(ctx context.Context, q *sqlc.Queries, usuario string) (aplicacion.Asignacion, error) {
+	f, err := q.AsignacionDeUsuario(ctx, usuario)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return aplicacion.Asignacion{}, dominio.ErrSinPerfil
+	}
+	return aplicacion.Asignacion{Todos: f.TodosEstablecimientos, Establecimientos: f.Establecimientos}, err
+}
+
+func (t *txPG) EstablecimientosDeLotes(ctx context.Context, lotes []uuid.UUID) ([]uuid.UUID, error) {
+	return t.q.EstablecimientosDeLotes(ctx, lotes)
+}
+
 func (t *txPG) EstablecimientoActivo(ctx context.Context, id uuid.UUID) (activo, existe bool, err error) {
 	activo, err = t.q.EstablecimientoActivo(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -7,6 +7,14 @@ SELECT estado FROM estado_tenant;
 -- name: EstablecimientoActivo :one
 SELECT activo FROM r_establecimientos WHERE id = @id;
 
+-- Sin filas: el usuario no está en la réplica o está inactivo. En una sola sentencia, para no mezclar el usuario con los
+-- establecimientos de otra versión.
+-- name: AsignacionDeUsuario :one
+SELECT u.todos_establecimientos,
+       ARRAY(SELECT e.establecimiento_id FROM r_usuario_establecimientos e
+              WHERE e.tenant_id = u.tenant_id AND e.usuario_id = u.usuario_id)::uuid[] AS establecimientos
+  FROM r_usuarios u WHERE u.usuario_id = @usuario_id AND u.activo;
+
 -- name: Productos :many
 SELECT id, codigo, nombre, controla_lotes, stock_minimo FROM r_productos WHERE id = ANY(@ids::uuid[]);
 
@@ -46,6 +54,9 @@ SELECT DISTINCT c.producto_id::uuid AS producto_id, c.codigo::text AS codigo
 
 -- name: LoteParaActualizar :one
 SELECT * FROM lotes WHERE id = @id FOR UPDATE;
+
+-- name: EstablecimientosDeLotes :many
+SELECT DISTINCT establecimiento_id FROM lotes WHERE id = ANY(@ids::uuid[]);
 
 -- name: LotesActivosParaActualizar :many
 SELECT * FROM lotes WHERE establecimiento_id = @establecimiento_id AND producto_id = @producto_id AND activo

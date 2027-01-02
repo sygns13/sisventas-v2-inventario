@@ -95,7 +95,9 @@ const (
 	                  (SELECT string_agg(abreviatura || ':' || codigo_sunat || ':' || factor::float || CASE WHEN es_base THEN '*' ELSE '' END, ',' ORDER BY factor)
 	                     FROM r_producto_unidades u WHERE u.producto_id = p.id)) FROM r_productos p`
 	verEstablecimientos = `SELECT concat_ws('/', codigo, codigo_sunat, nombre, ubigeo, es_almacen::text, activo::text, version) FROM r_establecimientos`
-	verEstado           = `SELECT concat_ws('/', estado, modulo_on::text, version, modulo_version) FROM estado_tenant`
+	verUsuarios         = `SELECT concat_ws('/', todos_establecimientos::text, activo::text, version,
+	                         (SELECT string_agg(right(establecimiento_id::text, 12), ',' ORDER BY establecimiento_id) FROM r_usuario_establecimientos e WHERE e.usuario_id = u.usuario_id)) FROM r_usuarios u`
+	verEstado = `SELECT concat_ws('/', estado, modulo_on::text, version, modulo_version) FROM estado_tenant`
 )
 
 func comprobar(t *testing.T, que, fue, espera string) {
@@ -201,6 +203,7 @@ func TestReplicas_NATS(t *testing.T) {
 	comprobar(t, "productos", e.texto(t, tid, verProductos), productos)
 	comprobar(t, "establecimientos", e.texto(t, tid, verEstablecimientos), ests)
 	comprobar(t, "estado", e.texto(t, tid, verEstado), "INICIALIZANDO/true/1/1")
+	comprobar(t, "usuarios", e.texto(t, tid, verUsuarios), "false/true/1/0000000a0000")
 
 	// El mismo evento otra vez, uno anterior (v1) y otro snapshot igual: nada cambia.
 	b.publicar(cat)
@@ -226,8 +229,16 @@ func TestReplicas_NATS(t *testing.T) {
 	b.procesado(mod)
 	comprobar(t, "estado tras el evento", e.texto(t, tid, verEstado), "INICIALIZANDO/true/1/3")
 
+	// Los tres eventos de usuario, en desorden: queda el último.
+	reg, act, des := ejemplo(t, "organizacion/ejemplos/UsuarioEmpresaRegistrado"), ejemplo(t, "organizacion/ejemplos/UsuarioEmpresaActualizado"), ejemplo(t, "organizacion/ejemplos/UsuarioEmpresaDesactivado")
+	for _, ev := range []eventos.Event{des, act, reg, des} {
+		b.publicar(ev)
+	}
+	b.procesado(reg)
+	comprobar(t, "usuarios tras los eventos", e.texto(t, tid, verUsuarios), "false/false/3/0000000a0000")
+
 	// Otra empresa no ve nada.
-	for _, v := range []string{verProductos, verEstablecimientos, verEstado} {
+	for _, v := range []string{verProductos, verEstablecimientos, verEstado, verUsuarios} {
 		comprobar(t, "otra empresa", e.texto(t, testkit.TenantB, v), "")
 	}
 }
@@ -263,6 +274,39 @@ func TestReplicas_Versiones(t *testing.T) {
 	}
 }
 
+// H-INV-11: solo una versión mayor, y entonces reemplaza completas las asignaciones.
+func TestReplicas_Usuarios(t *testing.T) {
+	e := nuevoEntorno(t)
+	tid := testkit.TenantA
+	u := con(data(t, ejemplo(t, "organizacion/ejemplos/UsuarioEmpresaActualizado")), obj{"todosEstablecimientos": false})
+	e1, e2, e3 := "01938f00-0000-7000-8000-0000000a0001", "01938f00-0000-7000-8000-0000000a0002", "01938f00-0000-7000-8000-0000000a0003"
+	snapshot := func(us ...any) obj {
+		return obj{"establecimientos": []any{}, "usuarios": append([]any{}, us...), "modulos": obj{"inventario": true, "facturacionElectronica": true, "version": 1}}
+	}
+	for i, c := range []struct {
+		tipo   string
+		d      obj
+		espera string // todos/activo/versión/establecimientos
+	}{
+		{natsapi.TipoUsuarioActualizado, con(u, obj{"version": 2, "estado": "ACTIVO", "establecimientoIds": []string{e1, e2}}), "false/true/2/0000000a0001,0000000a0002"},
+		{natsapi.TipoUsuarioRegistrado, con(u, obj{"version": 1, "estado": "INVITADO", "establecimientoIds": []string{e3}}), "false/true/2/0000000a0001,0000000a0002"},
+		{natsapi.TipoUsuarioActualizado, con(u, obj{"version": 2, "estado": "ACTIVO", "establecimientoIds": []string{e3}}), "false/true/2/0000000a0001,0000000a0002"},
+		{natsapi.TipoUsuarioActualizado, con(u, obj{"version": 3, "estado": "ACTIVO", "establecimientoIds": []string{e2, e3}}), "false/true/3/0000000a0002,0000000a0003"},
+		{natsapi.TipoUsuarioActualizado, con(u, obj{"version": 4, "estado": "ACTIVO", "establecimientoIds": []string{}}), "false/true/4"},
+		{natsapi.TipoUsuarioActualizado, con(u, obj{"version": 5, "estado": "ACTIVO", "todosEstablecimientos": true, "establecimientoIds": []string{}}), "true/true/5"},
+		{natsapi.TipoUsuarioDesactivado, con(u, obj{"version": 6, "estado": "INACTIVO", "todosEstablecimientos": false, "establecimientoIds": []string{e1}}), "false/false/6/0000000a0001"},
+		{natsapi.TipoOrganizacionSnapshot, snapshot(con(u, obj{"version": 5, "estado": "ACTIVO", "establecimientoIds": []string{e3}})), "false/false/6/0000000a0001"},
+		{natsapi.TipoOrganizacionSnapshot, snapshot(), "false/false/6/0000000a0001"},
+		{natsapi.TipoOrganizacionSnapshot, snapshot(con(u, obj{"version": 7, "estado": "INVITADO", "establecimientoIds": []string{e3}})), "false/true/7/0000000a0003"},
+	} {
+		if err := e.aplicar(t, tid, c.tipo, c.d); err != nil {
+			t.Fatalf("paso %d: %v", i, err)
+		}
+		comprobar(t, fmt.Sprint("paso ", i), e.texto(t, tid, verUsuarios), c.espera)
+	}
+	comprobar(t, "otra empresa", e.texto(t, testkit.TenantB, verUsuarios), "")
+}
+
 // estado_tenant (H-INV-09): apagado, reactivación y snapshots.
 func TestReplicas_EstadoTenant(t *testing.T) {
 	e := nuevoEntorno(t)
@@ -274,7 +318,7 @@ func TestReplicas_EstadoTenant(t *testing.T) {
 	}
 	snapshot := func(on bool, version int) func() error {
 		return func() error {
-			return e.aplicar(t, tid, natsapi.TipoOrganizacionSnapshot, obj{"establecimientos": []any{}, "modulos": obj{"inventario": on, "facturacionElectronica": true, "version": version}})
+			return e.aplicar(t, tid, natsapi.TipoOrganizacionSnapshot, obj{"establecimientos": []any{}, "usuarios": []any{}, "modulos": obj{"inventario": on, "facturacionElectronica": true, "version": version}})
 		}
 	}
 	activar := func() error { // lo que hará el cierre del conteo (T7)
@@ -329,7 +373,7 @@ func TestReplicas_Facturacion(t *testing.T) {
 	} {
 		d, tipo := obj{"modulos": obj{"inventario": true, "facturacionElectronica": p.on, "version": p.version}, "requiereAjusteInicial": false}, natsapi.TipoModulos
 		if p.snapshot {
-			d["establecimientos"], tipo = []any{}, natsapi.TipoOrganizacionSnapshot
+			d["establecimientos"], d["usuarios"], tipo = []any{}, []any{}, natsapi.TipoOrganizacionSnapshot
 		}
 		if err := e.aplicar(t, tid, tipo, d); err != nil {
 			t.Fatal(err)
@@ -344,14 +388,17 @@ func TestReplicas_Invalidos(t *testing.T) {
 	p := data(t, ejemplo(t, "catalogo/ejemplos/ProductoRegistrado"))
 	u := p["unidades"].([]any)[0].(obj)
 	est := data(t, ejemplo(t, "organizacion/ejemplos/EstablecimientoActualizado"))
+	usu := data(t, ejemplo(t, "organizacion/ejemplos/UsuarioEmpresaRegistrado"))
+	mods := obj{"inventario": true, "facturacionElectronica": true, "version": 1}
 	casos := map[string]struct {
 		tipo string
 		d    any
 	}{
 		"snapshot sin productos":       {natsapi.TipoCatalogoSnapshot, obj{}},
 		"snapshot con uno malo":        {natsapi.TipoCatalogoSnapshot, obj{"productos": []any{con(p, obj{"id": uuid.NewString()}), sin(p, "activo")}}},
-		"snapshot sin módulos":         {natsapi.TipoOrganizacionSnapshot, obj{"establecimientos": []any{est}}},
-		"snapshot sin establecimiento": {natsapi.TipoOrganizacionSnapshot, obj{"modulos": obj{"inventario": true, "facturacionElectronica": true, "version": 1}}},
+		"snapshot sin módulos":         {natsapi.TipoOrganizacionSnapshot, obj{"establecimientos": []any{est}, "usuarios": []any{usu}}},
+		"snapshot sin usuarios":        {natsapi.TipoOrganizacionSnapshot, obj{"establecimientos": []any{est}, "modulos": mods}},
+		"snapshot sin establecimiento": {natsapi.TipoOrganizacionSnapshot, obj{"usuarios": []any{usu}, "modulos": obj{"inventario": true, "facturacionElectronica": true, "version": 1}}},
 		"módulos sin inventario":       {natsapi.TipoModulos, obj{"modulos": obj{"facturacionElectronica": true, "version": 1}, "requiereAjusteInicial": false}},
 		"módulos sin facturación":      {natsapi.TipoModulos, obj{"modulos": obj{"inventario": true, "version": 1}, "requiereAjusteInicial": false}},
 		"módulos sin ajuste":           {natsapi.TipoModulos, obj{"modulos": obj{"inventario": true, "facturacionElectronica": true, "version": 1}}},
@@ -381,6 +428,17 @@ func TestReplicas_Invalidos(t *testing.T) {
 			d    any
 		}{natsapi.TipoEstablecimiento, sin(est, k)}
 	}
+	for k, v := range (obj{"usuarioId": nil, "todosEstablecimientos": nil, "establecimientoIds": nil, "estado": "OTRO", "version": 0}) {
+		malo := con(usu, obj{k: v})
+		casos[fmt.Sprintf("usuario con %s=%v", k, v)] = struct {
+			tipo string
+			d    any
+		}{natsapi.TipoUsuarioActualizado, malo}
+		casos["snapshot con usuario sin "+k] = struct {
+			tipo string
+			d    any
+		}{natsapi.TipoOrganizacionSnapshot, obj{"establecimientos": []any{est}, "modulos": mods, "usuarios": []any{usu, sin(malo, k)}}}
+	}
 	for nombre, c := range casos {
 		t.Run(nombre, func(t *testing.T) {
 			if err := e.aplicar(t, testkit.TenantA, c.tipo, c.d); err == nil {
@@ -388,7 +446,7 @@ func TestReplicas_Invalidos(t *testing.T) {
 			}
 		})
 	}
-	for _, v := range []string{verProductos, verEstablecimientos, verEstado} {
+	for _, v := range []string{verProductos, verEstablecimientos, verEstado, verUsuarios} {
 		comprobar(t, "nada guardado", e.texto(t, testkit.TenantA, v), "")
 	}
 }

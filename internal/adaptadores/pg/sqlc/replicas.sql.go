@@ -21,6 +21,15 @@ func (q *Queries) BorrarUnidades(ctx context.Context, productos []uuid.UUID) err
 	return err
 }
 
+const borrarUsuarioEstablecimientos = `-- name: BorrarUsuarioEstablecimientos :exec
+DELETE FROM r_usuario_establecimientos WHERE usuario_id = ANY($1::text[])
+`
+
+func (q *Queries) BorrarUsuarioEstablecimientos(ctx context.Context, usuarios []string) error {
+	_, err := q.db.Exec(ctx, borrarUsuarioEstablecimientos, usuarios)
+	return err
+}
+
 const crearParticionMovimientos = `-- name: CrearParticionMovimientos :one
 SELECT crear_particion_movimientos($1::date)::boolean AS creada
 `
@@ -152,6 +161,43 @@ func (q *Queries) GuardarProductos(ctx context.Context, arg GuardarProductosPara
 	return items, nil
 }
 
+const guardarUsuarios = `-- name: GuardarUsuarios :many
+INSERT INTO r_usuarios (tenant_id, usuario_id, todos_establecimientos, activo, version)
+SELECT $1::uuid, u."usuarioId", u."todosEstablecimientos", u.estado IN ('INVITADO', 'ACTIVO'), u.version
+  FROM jsonb_to_recordset($2::jsonb) AS u("usuarioId" text, "todosEstablecimientos" boolean, estado text, version integer)
+ ORDER BY u."usuarioId"
+ON CONFLICT (tenant_id, usuario_id) DO UPDATE
+  SET todos_establecimientos = EXCLUDED.todos_establecimientos, activo = EXCLUDED.activo, version = EXCLUDED.version
+WHERE r_usuarios.version < EXCLUDED.version
+RETURNING usuario_id
+`
+
+type GuardarUsuariosParams struct {
+	TenantID uuid.UUID
+	Usuarios []byte
+}
+
+// Devuelve los que cambiaron: solo a esos se les reemplazan los establecimientos.
+func (q *Queries) GuardarUsuarios(ctx context.Context, arg GuardarUsuariosParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, guardarUsuarios, arg.TenantID, arg.Usuarios)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var usuario_id string
+		if err := rows.Scan(&usuario_id); err != nil {
+			return nil, err
+		}
+		items = append(items, usuario_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertarUnidades = `-- name: InsertarUnidades :exec
 INSERT INTO r_producto_unidades (tenant_id, producto_id, id, nombre, abreviatura, codigo_sunat, factor, es_base, activo)
 SELECT $1::uuid, p.id, u.id, u.nombre, u.abreviatura, u."codigoUnidadSunat", u.factor, u."esBase", u.activo
@@ -169,5 +215,24 @@ type InsertarUnidadesParams struct {
 
 func (q *Queries) InsertarUnidades(ctx context.Context, arg InsertarUnidadesParams) error {
 	_, err := q.db.Exec(ctx, insertarUnidades, arg.TenantID, arg.Productos, arg.Cambiados)
+	return err
+}
+
+const insertarUsuarioEstablecimientos = `-- name: InsertarUsuarioEstablecimientos :exec
+INSERT INTO r_usuario_establecimientos (tenant_id, usuario_id, establecimiento_id)
+SELECT DISTINCT $1::uuid, u."usuarioId", e.id::uuid
+  FROM jsonb_to_recordset($2::jsonb) AS u("usuarioId" text, "establecimientoIds" jsonb)
+ CROSS JOIN LATERAL jsonb_array_elements_text(u."establecimientoIds") AS e(id)
+ WHERE u."usuarioId" = ANY($3::text[])
+`
+
+type InsertarUsuarioEstablecimientosParams struct {
+	TenantID  uuid.UUID
+	Usuarios  []byte
+	Cambiados []string
+}
+
+func (q *Queries) InsertarUsuarioEstablecimientos(ctx context.Context, arg InsertarUsuarioEstablecimientosParams) error {
+	_, err := q.db.Exec(ctx, insertarUsuarioEstablecimientos, arg.TenantID, arg.Usuarios, arg.Cambiados)
 	return err
 }

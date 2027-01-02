@@ -96,10 +96,15 @@ func (a *api) graphql(t *testing.T, token, consulta string, vars obj) (r respues
 // prueba cambiados por sus nombres.
 func (a *api) leer(t *testing.T, tid uuid.UUID, rol, consulta string, vars obj) string {
 	t.Helper()
-	r := a.graphql(t, a.idp.Firmar(a.idp.Usuario(tid, rol)), consulta, vars)
+	r := a.graphql(t, a.tokenDe(tid, subTodos, rol), consulta, vars)
 	if len(r.Errors) > 0 {
 		t.Fatalf("errores: %+v", r.Errors)
 	}
+	return r.texto(t, tid)
+}
+
+func (r respuestaGQL) texto(t *testing.T, tid uuid.UUID) string {
+	t.Helper()
 	b, err := json.Marshal(r.Data)
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +114,16 @@ func (a *api) leer(t *testing.T, tid uuid.UUID, rol, consulta string, vars obj) 
 		s = strings.ReplaceAll(s, ref(tid, n), n)
 	}
 	return strings.ReplaceAll(s, `"`, "")
+}
+
+// responde, en A: los datos como leer o, si hay errores, el primero como fallo.
+func (a *api) responde(t *testing.T, token, consulta string, vars obj) string {
+	t.Helper()
+	r := a.graphql(t, token, consulta, vars)
+	if len(r.Errors) > 0 {
+		return fmt.Sprint(r.Errors[0].Extensions["code"], ": ", r.Errors[0].Message)
+	}
+	return r.texto(t, tA)
 }
 
 func (a *api) fallo(t *testing.T, token, consulta string, vars obj) string {
@@ -185,7 +200,8 @@ func TestGraphQL_Costos(t *testing.T) {
 }
 
 // _entities de una página de BuscarParaVenta: una consulta SQL para todas las
-// existencias, aunque haya productos sin fila, y otra para sus lotes.
+// existencias, aunque haya productos sin fila, y otra para sus lotes. Los
+// establecimientos del usuario se leen una vez por petición (H-INV-11).
 func TestGraphQL_EntidadesEnUnaConsulta(t *testing.T) {
 	a := nuevaAPI(t)
 	a.ingresar(t, linea(tA, "SIN/UND", "8")).estado(201)
@@ -207,7 +223,7 @@ func TestGraphQL_EntidadesEnUnaConsulta(t *testing.T) {
 		if strings.Contains(campos, "$e2") {
 			extra = ", $e2: ID!"
 		}
-		r := a.graphql(t, a.idp.Firmar(a.idp.Usuario(tid, "vendedor")), `query($r: [_Any!]!, $e: ID!`+extra+`) { _entities(representations: $r) { ... on Producto { `+campos+` } } }`, vars)
+		r := a.graphql(t, a.tokenDe(tid, subTodos, "vendedor"), `query($r: [_Any!]!, $e: ID!`+extra+`) { _entities(representations: $r) { ... on Producto { `+campos+` } } }`, vars)
 		if len(r.Errors) > 0 {
 			t.Fatalf("%+v", r.Errors)
 		}
@@ -217,7 +233,7 @@ func TestGraphQL_EntidadesEnUnaConsulta(t *testing.T) {
 
 	const venta = `id existencias(establecimientoId: $e) { disponibleBase estado }`
 	es := entidades(tA, venta)
-	comprobar(t, "SQL de BuscarParaVenta", a.sqls.tomar(), "ExistenciasPorClave")
+	comprobar(t, "SQL de BuscarParaVenta", a.sqls.tomar(), "AsignacionDeUsuario ExistenciasPorClave")
 	if len(es) != 50 || es[4] != nil {
 		t.Fatalf("%d entidades; un id inválido: %v", len(es), es[4])
 	}
@@ -231,7 +247,7 @@ func TestGraphQL_EntidadesEnUnaConsulta(t *testing.T) {
 	es = entidades(tA, `a: existencias(establecimientoId: $e) { fisicoBase lotes { codigo } todos: lotes(vigentes: false) { codigo situacion } }
 		b: existencias(establecimientoId: $e2) { fisicoBase lotes { codigo } }
 		existenciasPorEstablecimiento { establecimiento { id } fisicoBase }`)
-	comprobar(t, "SQL con lotes", a.sqls.tomar(), "ExistenciasDeProductos ExistenciasPorClave LotesDeExistencias LotesDeExistencias")
+	comprobar(t, "SQL con lotes", a.sqls.tomar(), "AsignacionDeUsuario ExistenciasDeProductos ExistenciasPorClave LotesDeExistencias LotesDeExistencias")
 	comprobar(t, "LOT con lotes", texto(es[1].(obj)["a"]), "{fisicoBase:7,lotes:[{codigo:L1}],todos:[{codigo:VENCIDO,situacion:VENCIDO},{codigo:L1,situacion:VIGENTE}]}")
 	comprobar(t, "SIN en EST2", texto(es[0].(obj)["b"]), "{fisicoBase:2,lotes:[]}")
 	comprobar(t, "por establecimiento", texto(es[0].(obj)["existenciasPorEstablecimiento"]),
@@ -308,7 +324,7 @@ func TestGraphQL_KardexYTransferencias(t *testing.T) {
 		"{cantidadBase:-4,cantidadOrigen:4,documento:{motivoCodigo:null,tipo:TRANSFERENCIA},establecimiento:{id:EST},lote:null,producto:{id:SIN},saldoBase:20,tipo:TRANSFERENCIA_SALIDA,unidadOrigen:{id:" + ref(tA, "SIN/UND") + "}}",
 		"{cantidadBase:24,cantidadOrigen:2,documento:{motivoCodigo:STOCK_INICIAL,tipo:INGRESO_LIBRE},establecimiento:{id:EST},lote:null,producto:{id:SIN},saldoBase:24,tipo:INGRESO_LIBRE,unidadOrigen:{id:SIN/CJ}}",
 	}, ",")+"],total:3}}")
-	comprobar(t, "SQL del kardex", a.sqls.tomar(), "DocumentosPorIds MovimientosPagina")
+	comprobar(t, "SQL del kardex", a.sqls.tomar(), "AsignacionDeUsuario DocumentosPorIds MovimientosPagina")
 
 	const porTipo = `query($t: [TipoMovimiento!], $d: Date, $h: Date) { movimientos(tipo: $t, desde: $d, hasta: $h) { total } }`
 	hoy := dominio.FechaLima(time.Now())
@@ -334,7 +350,7 @@ func TestGraphQL_KardexYTransferencias(t *testing.T) {
 	)
 	a.sqls.tomar()
 	comprobar(t, "transferencias", a.leer(t, tA, "almacenero", transferencias, obj{"e": ref(tA, "EST2")}), "{transferencias:{items:["+sinG+","+conG+"],total:2}}")
-	comprobar(t, "SQL de transferencias", a.sqls.tomar(), "LotesPorIds MovimientosDeDocumentos TransferenciasPagina")
+	comprobar(t, "SQL de transferencias", a.sqls.tomar(), "AsignacionDeUsuario LotesPorIds MovimientosDeDocumentos TransferenciasPagina")
 	comprobar(t, "por guía", a.leer(t, tA, "almacenero", transferencias, obj{"g": "PENDIENTE"}), "{transferencias:{items:["+conG+"],total:1}}")
 
 	const delDia = `query($e: ID!, $n: Int = 20) { movimientosHoy(establecimientoId: $e, tamano: $n) { total items {

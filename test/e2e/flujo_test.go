@@ -4,9 +4,11 @@ package e2e_test
 
 // Flujo del almacenero de punta a punta (07-inventario T10), con la empresa B
 // de la semilla: el admin enciende el módulo y crea un producto con lotes y dos
-// establecimientos; el almacenero cierra el conteo inicial, ingresa un lote,
-// lo transfiere con guía de remisión y retira una parte. Lo comprueba con las
-// consultas del subgrafo (kardex, movimientos de hoy, existencias, lotes).
+// establecimientos, y cierra el conteo inicial; el almacenero, con uno solo
+// asignado, ingresa un lote y lo transfiere con guía de remisión al otro, donde
+// no puede retirar hasta que se lo asignan en Organización (H-INV-11). Lo
+// comprueba con las consultas del subgrafo (kardex, movimientos de hoy,
+// existencias, lotes).
 //
 // Facturación (11) no existe todavía: la prueba publica en NATS, con su
 // usuario, los eventos de la guía, validados contra su contrato.
@@ -18,6 +20,7 @@ package e2e_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -205,9 +208,73 @@ func encenderModulos(t *testing.T, admin usuario) {
 	})
 }
 
+// sub del usuario, sin verificar el token: lo verifica el servicio.
+func (u usuario) sub(t *testing.T) string {
+	t.Helper()
+	var c struct{ Sub string }
+	partes := strings.Split(u.tok, ".")
+	if len(partes) != 3 {
+		t.Fatal("el token no es un JWT")
+	}
+	b, err := base64.RawURLEncoding.DecodeString(partes[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &c); err != nil || c.Sub == "" {
+		t.Fatalf("token sin sub: %v", err)
+	}
+	return c.Sub
+}
+
+// darPerfiles: los usuarios de la semilla solo existen en el IdP; aquí, el
+// admin con todos los establecimientos y el almacenero solo con uno. Entran por
+// SQL, sin evento: la réplica se llena con un snapshot. La versión sale de
+// la hora: siempre mayor que la que dejó otra corrida, y de 9 cifras como mucho
+// (If-Match).
+func darPerfiles(t *testing.T, admin, almacenero usuario, establecimiento string) {
+	t.Helper()
+	tid, a, b := kc.TenantB.String(), admin.sub(t), almacenero.sub(t)
+	ids := " IN ('" + a + "', '" + b + "')"
+	borrar := "DELETE FROM usuario_establecimientos WHERE" + deB + " AND usuario_id" + ids + "; DELETE FROM usuarios_empresa WHERE" + deB + " AND id" + ids + ";"
+	t.Cleanup(func() {
+		consultar(t, "organizacion", borrar)
+		consultar(t, "inventario", "DELETE FROM r_usuario_establecimientos WHERE"+deB+" AND usuario_id"+ids+"; DELETE FROM r_usuarios WHERE"+deB+" AND usuario_id"+ids)
+	})
+	consultar(t, "organizacion", borrar+`
+	  INSERT INTO usuarios_empresa (id, tenant_id, email, nombres, apellidos, roles, todos_establecimientos, estado, version) VALUES
+	    ('`+a+`', '`+tid+`', '`+kc.AdminB+`', 'E2E', 'Admin', '{empresa-admin}', true, 'ACTIVO', (extract(epoch FROM now()) - 1700000000)::integer),
+	    ('`+b+`', '`+tid+`', '`+kc.AlmacenB+`', 'E2E', 'Almacén', '{almacenero}', false, 'ACTIVO', (extract(epoch FROM now()) - 1700000000)::integer);
+	  INSERT INTO usuario_establecimientos (tenant_id, usuario_id, establecimiento_id) VALUES ('`+tid+`', '`+b+`', '`+establecimiento+`')`)
+	if out, err := ejecutar(t, "sisventas-v2-inventario-1", "/inventario", "replicas", "-tenant", tid); err != nil {
+		t.Fatalf("inventario replicas: %v\n%s", err, out)
+	}
+	esperar(t, "los usuarios en la réplica", func() bool {
+		return consultar(t, "inventario", "SELECT count(*) FROM r_usuarios WHERE activo AND"+deB+" AND usuario_id"+ids) == "2"
+	})
+}
+
+// asignar le da al almacenero esos establecimientos por la API, como el admin
+// en la pantalla de usuarios, y espera el evento.
+func asignar(t *testing.T, admin, almacenero usuario, establecimientos ...string) {
+	t.Helper()
+	id := almacenero.sub(t)
+	version, err := strconv.Atoi(consultar(t, "organizacion", "SELECT version FROM usuarios_empresa WHERE"+deB+" AND id = '"+id+"'"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin.pedir(t, http.MethodPut, "/organizacion/usuarios/"+id, version, obj{
+		"nombres": "E2E", "apellidos": "Almacén", "tipoDocumento": nil, "numeroDocumento": nil, "telefono": nil,
+		"roles": []string{"almacenero"}, "establecimientos": obj{"todos": false, "ids": establecimientos},
+	}, http.StatusOK, nil)
+	esperar(t, "los establecimientos del almacenero en la réplica", func() bool {
+		return consultar(t, "inventario", "SELECT version FROM r_usuarios WHERE"+deB+" AND usuario_id = '"+id+"'") == strconv.Itoa(version+1)
+	})
+}
+
 // activarInventario cierra el conteo inicial de todos los establecimientos
-// activos de B, también los que dejaron otras pruebas.
-func activarInventario(t *testing.T, almacenero usuario) {
+// activos de B, también los que dejaron otras pruebas: lo hace el admin, que
+// los tiene todos.
+func activarInventario(t *testing.T, admin usuario) {
 	t.Helper()
 	estado := func() string { return consultar(t, "inventario", "SELECT estado FROM estado_tenant WHERE"+deB) }
 	if estado() == "INICIALIZANDO" {
@@ -216,7 +283,7 @@ func activarInventario(t *testing.T, almacenero usuario) {
 			Pendientes []string
 		}
 		for est := range strings.FieldsSeq(consultar(t, "inventario", "SELECT id FROM r_establecimientos WHERE activo AND"+deB)) {
-			almacenero.pedir(t, http.MethodPost, "/inventario/conteo-inicial/"+est+"/cerrar", 0, obj{"aceptarAvisos": true}, http.StatusOK, &r)
+			admin.pedir(t, http.MethodPost, "/inventario/conteo-inicial/"+est+"/cerrar", 0, obj{"aceptarAvisos": true}, http.StatusOK, &r)
 		}
 		if r.Estado != "ACTIVO" || len(r.Pendientes) > 0 {
 			t.Fatalf("tras cerrar todos los conteos: %+v", r)
@@ -419,29 +486,36 @@ func TestE2E_Flujo(t *testing.T) {
 			"') + (SELECT count(*) FROM r_establecimientos WHERE id IN ('"+origen+"', '"+destino+"'))") == "4"
 	})
 
-	// 2. El almacenero cierra el conteo inicial: el inventario pasa a ACTIVO.
-	activarInventario(t, almacenero)
-	mover := func(tipo, est, motivo string, estado int, linea obj) (d struct{ ID string }) {
+	// 2. El almacenero, solo con el origen. El admin cierra el conteo inicial: el
+	// inventario pasa a ACTIVO.
+	darPerfiles(t, admin, almacenero, origen)
+	activarInventario(t, admin)
+	moverComo := func(t *testing.T, u usuario, tipo, est, motivo string, estado int, linea obj) (d struct{ ID string }) {
 		t.Helper()
 		linea["productoId"] = prod
-		almacenero.pedir(t, http.MethodPost, "/inventario/movimientos", 0, obj{
+		u.pedir(t, http.MethodPost, "/inventario/movimientos", 0, obj{
 			"tipo": tipo, "establecimientoId": est, "motivoCodigo": motivo, "lineas": []obj{linea},
 		}, estado, &d)
 		return d
+	}
+	mover := func(tipo, est, motivo string, estado int, linea obj) struct{ ID string } {
+		t.Helper()
+		return moverComo(t, almacenero, tipo, est, motivo, estado, linea)
 	}
 	// Lo que quede al terminar, también si la prueba falla a medias, sale como merma.
 	t.Cleanup(func() {
 		for _, est := range []string{origen, destino} {
 			queda := consultar(t, "inventario", "SELECT trim_scale(fisico) FROM existencias WHERE fisico > 0 AND producto_id = '"+prod+"' AND establecimiento_id = '"+est+"'")
 			if queda != "" {
-				mover("RETIRO", est, "MERMA", http.StatusCreated, obj{"productoUnidadId": unidad, "cantidad": queda})
+				moverComo(t, admin, "RETIRO", est, "MERMA", http.StatusCreated, obj{"productoUnidadId": unidad, "cantidad": queda})
 			}
 		}
 		igual(t, "stock al terminar", consultar(t, "inventario", "SELECT COALESCE(sum(fisico), 0) = 0 FROM existencias WHERE producto_id = '"+prod+"'"), "t")
 	})
 
 	// 3. Ingresa 2 cajas a 24 soles en un lote nuevo; transfiere una con guía de
-	// remisión y retira 5 unidades del destino.
+	// remisión al otro, que no tiene asignado, y retira 5 unidades de ahí cuando
+	// se lo asignan, con el mismo token.
 	vence := time.Now().AddDate(1, 0, 0).Format(time.DateOnly)
 	ingreso := mover("INGRESO_LIBRE", origen, "BONIFICACION", http.StatusCreated, obj{
 		"productoUnidadId": doce, "cantidad": "2", "costoUnitario": "24", "loteNuevo": obj{"codigo": "L-" + sufijo, "fechaVencimiento": vence},
@@ -457,6 +531,13 @@ func TestE2E_Flujo(t *testing.T) {
 			"pesoBrutoTotal": "12.50", "unidadPeso": "KGM",
 		}},
 	}, http.StatusCreated, &traslado)
+	enDestino := func() string {
+		return consultar(t, "inventario", "SELECT trim_scale(fisico) || ' v' || version FROM existencias WHERE producto_id = '"+prod+"' AND establecimiento_id = '"+destino+"'")
+	}
+	antes := enDestino()
+	mover("RETIRO", destino, "MERMA", http.StatusForbidden, obj{"productoUnidadId": unidad, "cantidad": "5"})
+	igual(t, "stock del destino tras el 403", enDestino(), antes)
+	asignar(t, admin, almacenero, origen, destino)
 	retiro := mover("RETIRO", destino, "MERMA", http.StatusCreated, obj{"productoUnidadId": unidad, "cantidad": "5"})
 	mover("RETIRO", destino, "MERMA", http.StatusUnprocessableEntity, obj{"productoUnidadId": unidad, "cantidad": "8"}) // quedan 7
 

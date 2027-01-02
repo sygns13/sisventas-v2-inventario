@@ -149,16 +149,18 @@ func (q *Queries) ContarInventario(ctx context.Context, arg ContarInventarioPara
 const contarLotes = `-- name: ContarLotes :one
 SELECT count(*) FROM lotes
  WHERE ($1::uuid IS NULL OR establecimiento_id = $1)
-   AND ($2::uuid IS NULL OR producto_id = $2)
-   AND ($3::boolean IS NULL OR activo = $3)
-   AND (NOT $4::boolean OR fisico > 0)
-   AND ((fecha_vencimiento IS NULL AND $5::boolean)
-        OR (fecha_vencimiento >= COALESCE($6::date, '-infinity') AND fecha_vencimiento <= COALESCE($7::date, 'infinity')))
+   AND ($2::uuid[] IS NULL OR establecimiento_id = ANY($2::uuid[]))
+   AND ($3::uuid IS NULL OR producto_id = $3)
+   AND ($4::boolean IS NULL OR activo = $4)
+   AND (NOT $5::boolean OR fisico > 0)
+   AND ((fecha_vencimiento IS NULL AND $6::boolean)
+        OR (fecha_vencimiento >= COALESCE($7::date, '-infinity') AND fecha_vencimiento <= COALESCE($8::date, 'infinity')))
    AND NOT EXISTS (SELECT 1 FROM estado_tenant WHERE estado = 'APAGADO')
 `
 
 type ContarLotesParams struct {
 	EstablecimientoID pgtype.UUID
+	Permitidos        []uuid.UUID
 	ProductoID        pgtype.UUID
 	Activo            pgtype.Bool
 	ConStock          bool
@@ -170,6 +172,7 @@ type ContarLotesParams struct {
 func (q *Queries) ContarLotes(ctx context.Context, arg ContarLotesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, contarLotes,
 		arg.EstablecimientoID,
+		arg.Permitidos,
 		arg.ProductoID,
 		arg.Activo,
 		arg.ConStock,
@@ -186,14 +189,16 @@ const contarMovimientos = `-- name: ContarMovimientos :one
 SELECT count(*) FROM movimientos
  WHERE registrado_en >= $1 AND registrado_en < $2
    AND ($3::uuid IS NULL OR establecimiento_id = $3)
-   AND ($4::uuid IS NULL OR producto_id = $4)
-   AND ($5::text[] IS NULL OR tipo = ANY($5::text[]))
+   AND ($4::uuid[] IS NULL OR establecimiento_id = ANY($4::uuid[]))
+   AND ($5::uuid IS NULL OR producto_id = $5)
+   AND ($6::text[] IS NULL OR tipo = ANY($6::text[]))
 `
 
 type ContarMovimientosParams struct {
 	RegistradoDesde   time.Time
 	RegistradoHasta   time.Time
 	EstablecimientoID pgtype.UUID
+	Permitidos        []uuid.UUID
 	ProductoID        pgtype.UUID
 	Tipos             []string
 }
@@ -203,6 +208,7 @@ func (q *Queries) ContarMovimientos(ctx context.Context, arg ContarMovimientosPa
 		arg.RegistradoDesde,
 		arg.RegistradoHasta,
 		arg.EstablecimientoID,
+		arg.Permitidos,
 		arg.ProductoID,
 		arg.Tipos,
 	)
@@ -215,13 +221,16 @@ const contarTransferencias = `-- name: ContarTransferencias :one
 SELECT count(*) FROM documentos_movimiento
  WHERE tipo = 'TRANSFERENCIA' AND creado_en >= $1 AND creado_en < $2
    AND ($3::uuid IS NULL OR $3 IN (establecimiento_id, establecimiento_destino_id))
-   AND ($4::text IS NULL OR guia->>'estado' = $4)
+   AND ($4::uuid[] IS NULL OR establecimiento_id = ANY($4::uuid[])
+        OR establecimiento_destino_id = ANY($4::uuid[]))
+   AND ($5::text IS NULL OR guia->>'estado' = $5)
 `
 
 type ContarTransferenciasParams struct {
 	CreadoDesde       time.Time
 	CreadoHasta       time.Time
 	EstablecimientoID pgtype.UUID
+	Permitidos        []uuid.UUID
 	EstadoGuia        pgtype.Text
 }
 
@@ -230,6 +239,7 @@ func (q *Queries) ContarTransferencias(ctx context.Context, arg ContarTransferen
 		arg.CreadoDesde,
 		arg.CreadoHasta,
 		arg.EstablecimientoID,
+		arg.Permitidos,
 		arg.EstadoGuia,
 	)
 	var count int64
@@ -360,8 +370,14 @@ SELECT e.producto_id, e.establecimiento_id, e.fisico, e.reservado, e.costo_prome
   LEFT JOIN r_establecimientos t ON t.tenant_id = e.tenant_id AND t.id = e.establecimiento_id
   LEFT JOIN r_productos p ON p.tenant_id = e.tenant_id AND p.id = e.producto_id
  WHERE e.producto_id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM estado_tenant WHERE estado = 'APAGADO')
+   AND ($2::uuid[] IS NULL OR e.establecimiento_id = ANY($2::uuid[]))
  ORDER BY t.codigo, e.establecimiento_id
 `
+
+type ExistenciasDeProductosParams struct {
+	Productos  []uuid.UUID
+	Permitidos []uuid.UUID
+}
 
 type ExistenciasDeProductosRow struct {
 	ProductoID        uuid.UUID
@@ -373,8 +389,8 @@ type ExistenciasDeProductosRow struct {
 	StockMinimo       pgtype.Numeric
 }
 
-func (q *Queries) ExistenciasDeProductos(ctx context.Context, productos []uuid.UUID) ([]ExistenciasDeProductosRow, error) {
-	rows, err := q.db.Query(ctx, existenciasDeProductos, productos)
+func (q *Queries) ExistenciasDeProductos(ctx context.Context, arg ExistenciasDeProductosParams) ([]ExistenciasDeProductosRow, error) {
+	rows, err := q.db.Query(ctx, existenciasDeProductos, arg.Productos, arg.Permitidos)
 	if err != nil {
 		return nil, err
 	}
@@ -476,6 +492,7 @@ type InventarioPaginaParams struct {
 
 // Subgrafo GraphQL (07-inventario T8; H-INV-08). Corren en la transacción del tenant: RLS filtra. Con el módulo apagado
 // ninguna devuelve stock (R640); el kardex y las transferencias son histórico y se siguen viendo.
+// permitidos: los establecimientos del usuario (H-INV-11); NULL = todos.
 func (q *Queries) InventarioPagina(ctx context.Context, arg InventarioPaginaParams) ([]InventarioStock, error) {
 	rows, err := q.db.Query(ctx, inventarioPagina,
 		arg.EstablecimientoID,
@@ -571,17 +588,19 @@ func (q *Queries) LotesDeExistencias(ctx context.Context, arg LotesDeExistencias
 const lotesPagina = `-- name: LotesPagina :many
 SELECT id, tenant_id, producto_id, establecimiento_id, codigo, fecha_ingreso, fecha_vencimiento, fisico, reservado, orden, activo, version, origen, legacy_id FROM lotes
  WHERE ($1::uuid IS NULL OR establecimiento_id = $1)
-   AND ($2::uuid IS NULL OR producto_id = $2)
-   AND ($3::boolean IS NULL OR activo = $3)
-   AND (NOT $4::boolean OR fisico > 0)
-   AND ((fecha_vencimiento IS NULL AND $5::boolean)
-        OR (fecha_vencimiento >= COALESCE($6::date, '-infinity') AND fecha_vencimiento <= COALESCE($7::date, 'infinity')))
+   AND ($2::uuid[] IS NULL OR establecimiento_id = ANY($2::uuid[]))
+   AND ($3::uuid IS NULL OR producto_id = $3)
+   AND ($4::boolean IS NULL OR activo = $4)
+   AND (NOT $5::boolean OR fisico > 0)
+   AND ((fecha_vencimiento IS NULL AND $6::boolean)
+        OR (fecha_vencimiento >= COALESCE($7::date, '-infinity') AND fecha_vencimiento <= COALESCE($8::date, 'infinity')))
    AND NOT EXISTS (SELECT 1 FROM estado_tenant WHERE estado = 'APAGADO')
- ORDER BY fecha_vencimiento NULLS LAST, codigo, id LIMIT $9 OFFSET $8
+ ORDER BY fecha_vencimiento NULLS LAST, codigo, id LIMIT $10 OFFSET $9
 `
 
 type LotesPaginaParams struct {
 	EstablecimientoID pgtype.UUID
+	Permitidos        []uuid.UUID
 	ProductoID        pgtype.UUID
 	Activo            pgtype.Bool
 	ConStock          bool
@@ -596,6 +615,7 @@ type LotesPaginaParams struct {
 func (q *Queries) LotesPagina(ctx context.Context, arg LotesPaginaParams) ([]Lote, error) {
 	rows, err := q.db.Query(ctx, lotesPagina,
 		arg.EstablecimientoID,
+		arg.Permitidos,
 		arg.ProductoID,
 		arg.Activo,
 		arg.ConStock,
@@ -725,15 +745,17 @@ const movimientosPagina = `-- name: MovimientosPagina :many
 SELECT id, tenant_id, documento_id, tipo, producto_id, establecimiento_id, lote_id, cantidad_base, saldo_base, costo_unitario, costo_promedio_resultante, unidad_origen_id, cantidad_origen, factor, fecha_negocio, registrado_en FROM movimientos
  WHERE registrado_en >= $1 AND registrado_en < $2
    AND ($3::uuid IS NULL OR establecimiento_id = $3)
-   AND ($4::uuid IS NULL OR producto_id = $4)
-   AND ($5::text[] IS NULL OR tipo = ANY($5::text[]))
- ORDER BY registrado_en DESC, id DESC LIMIT $7 OFFSET $6
+   AND ($4::uuid[] IS NULL OR establecimiento_id = ANY($4::uuid[]))
+   AND ($5::uuid IS NULL OR producto_id = $5)
+   AND ($6::text[] IS NULL OR tipo = ANY($6::text[]))
+ ORDER BY registrado_en DESC, id DESC LIMIT $8 OFFSET $7
 `
 
 type MovimientosPaginaParams struct {
 	RegistradoDesde   time.Time
 	RegistradoHasta   time.Time
 	EstablecimientoID pgtype.UUID
+	Permitidos        []uuid.UUID
 	ProductoID        pgtype.UUID
 	Tipos             []string
 	Desde             int32
@@ -746,6 +768,7 @@ func (q *Queries) MovimientosPagina(ctx context.Context, arg MovimientosPaginaPa
 		arg.RegistradoDesde,
 		arg.RegistradoHasta,
 		arg.EstablecimientoID,
+		arg.Permitidos,
 		arg.ProductoID,
 		arg.Tipos,
 		arg.Desde,
@@ -790,14 +813,17 @@ const transferenciasPagina = `-- name: TransferenciasPagina :many
 SELECT id, tenant_id, tipo, establecimiento_id, establecimiento_destino_id, motivo_codigo, motivo, referencia_tipo, referencia_id, es_conteo_inicial, guia, origen, creado_por, creado_en, referencia_numero, recepcion_id FROM documentos_movimiento
  WHERE tipo = 'TRANSFERENCIA' AND creado_en >= $1 AND creado_en < $2
    AND ($3::uuid IS NULL OR $3 IN (establecimiento_id, establecimiento_destino_id))
-   AND ($4::text IS NULL OR guia->>'estado' = $4)
- ORDER BY creado_en DESC, id DESC LIMIT $6 OFFSET $5
+   AND ($4::uuid[] IS NULL OR establecimiento_id = ANY($4::uuid[])
+        OR establecimiento_destino_id = ANY($4::uuid[]))
+   AND ($5::text IS NULL OR guia->>'estado' = $5)
+ ORDER BY creado_en DESC, id DESC LIMIT $7 OFFSET $6
 `
 
 type TransferenciasPaginaParams struct {
 	CreadoDesde       time.Time
 	CreadoHasta       time.Time
 	EstablecimientoID pgtype.UUID
+	Permitidos        []uuid.UUID
 	EstadoGuia        pgtype.Text
 	Desde             int32
 	Limite            int32
@@ -808,6 +834,7 @@ func (q *Queries) TransferenciasPagina(ctx context.Context, arg TransferenciasPa
 		arg.CreadoDesde,
 		arg.CreadoHasta,
 		arg.EstablecimientoID,
+		arg.Permitidos,
 		arg.EstadoGuia,
 		arg.Desde,
 		arg.Limite,

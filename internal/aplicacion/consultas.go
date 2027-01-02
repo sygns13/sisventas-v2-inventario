@@ -21,12 +21,14 @@ import (
 // solo lo que existe en el tenant. Con el módulo apagado no hay existencias ni
 // lotes; el kardex y las transferencias se siguen viendo (R649).
 type Lecturas interface {
+	Asignaciones
+
 	// Inventario: la página y el total. Un producto que nunca tuvo stock va en 0.
 	Inventario(ctx context.Context, f FiltroInventario) ([]dominio.Existencia, int, error)
 	ConteosPorEstado(ctx context.Context, establecimiento uuid.UUID) (ConteosEstado, error)
 	Existencias(ctx context.Context, claves []ClaveExistencia) ([]dominio.Existencia, error)
-	// ExistenciasDeProductos en todos los establecimientos, por su código.
-	ExistenciasDeProductos(ctx context.Context, productos []uuid.UUID) ([]dominio.Existencia, error)
+	// ExistenciasDeProductos en los establecimientos del usuario, por su código.
+	ExistenciasDeProductos(ctx context.Context, productos []uuid.UUID, de Asignacion) ([]dominio.Existencia, error)
 	// LotesDeExistencias en orden de salida; vigentes: los activos que no
 	// vencieron antes de hoy.
 	LotesDeExistencias(ctx context.Context, claves []ClaveExistencia, vigentes bool, hoy dominio.Fecha) ([]dominio.Lote, error)
@@ -90,6 +92,7 @@ type FiltroInventario struct {
 // FiltroLotes ya validado. Un lote sin vencimiento cumple si SinVencimiento.
 type FiltroLotes struct {
 	Tramo
+	De                            Asignacion // solo los suyos
 	EstablecimientoID, ProductoID *uuid.UUID
 	Activo                        *bool
 	ConStock, SinVencimiento      bool
@@ -100,6 +103,7 @@ type FiltroLotes struct {
 type FiltroMovimientos struct {
 	Tramo
 	Rango
+	De                            Asignacion // solo los suyos
 	EstablecimientoID, ProductoID *uuid.UUID
 	Tipos                         []string
 }
@@ -108,6 +112,7 @@ type FiltroMovimientos struct {
 type FiltroTransferencias struct {
 	Tramo
 	Rango
+	De                Asignacion // solo las que salen de uno suyo o llegan a uno suyo
 	EstablecimientoID *uuid.UUID // origen o destino
 	EstadoGuia        *dominio.EstadoGuia
 }
@@ -124,7 +129,8 @@ const (
 )
 
 // Consultas: casos de uso de lectura del subgrafo. Los permisos los verifica
-// cada resolver; aquí, las reglas de paginación, fechas y búsqueda.
+// cada resolver; aquí, los establecimientos del usuario (de) y las reglas de
+// paginación, fechas y búsqueda.
 type Consultas struct {
 	l             Lecturas
 	diasPorVencer int
@@ -231,7 +237,7 @@ type PedidoInventario struct {
 }
 
 // Inventario: página de productos de un establecimiento, por nombre.
-func (c *Consultas) Inventario(ctx context.Context, p PedidoInventario) ([]dominio.Existencia, int, error) {
+func (c *Consultas) Inventario(ctx context.Context, de Asignacion, p PedidoInventario) ([]dominio.Existencia, int, error) {
 	errs := dominio.Errores{}
 	f := FiltroInventario{
 		Tramo: p.tramo(errs), EstablecimientoID: identificador(errs, "establecimientoId", p.EstablecimientoID), Estado: p.Estado,
@@ -241,12 +247,18 @@ func (c *Consultas) Inventario(ctx context.Context, p PedidoInventario) ([]domin
 	if err := errs.Err(); err != nil {
 		return nil, 0, err
 	}
+	if err := de.Exigir(f.EstablecimientoID); err != nil {
+		return nil, 0, err
+	}
 	return c.l.Inventario(ctx, f)
 }
 
 // ConteosPorEstado de un establecimiento.
-func (c *Consultas) ConteosPorEstado(ctx context.Context, establecimiento string) (ConteosEstado, error) {
+func (c *Consultas) ConteosPorEstado(ctx context.Context, de Asignacion, establecimiento string) (ConteosEstado, error) {
 	id, err := Identificador("establecimientoId", establecimiento)
+	if err == nil {
+		err = de.Exigir(id)
+	}
 	if err != nil {
 		return ConteosEstado{}, err
 	}
@@ -263,13 +275,16 @@ type PedidoLotes struct {
 }
 
 // Lotes: página de lotes, primero los que vencen antes.
-func (c *Consultas) Lotes(ctx context.Context, p PedidoLotes) ([]dominio.Lote, int, error) {
+func (c *Consultas) Lotes(ctx context.Context, de Asignacion, p PedidoLotes) ([]dominio.Lote, int, error) {
 	errs := dominio.Errores{}
 	f := FiltroLotes{
-		Tramo: p.tramo(errs), EstablecimientoID: identificadorOpcional(errs, "establecimientoId", p.EstablecimientoID),
+		Tramo: p.tramo(errs), De: de, EstablecimientoID: identificadorOpcional(errs, "establecimientoId", p.EstablecimientoID),
 		ProductoID: identificadorOpcional(errs, "productoId", p.ProductoID), Activo: p.Activo, ConStock: p.ConStock,
 	}
 	if err := errs.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := de.exigirPedido(f.EstablecimientoID); err != nil {
 		return nil, 0, err
 	}
 	hoy := c.Hoy()
@@ -296,14 +311,17 @@ type PedidoMovimientos struct {
 }
 
 // Movimientos: página del kardex, del más reciente al más antiguo.
-func (c *Consultas) Movimientos(ctx context.Context, p PedidoMovimientos) ([]MovimientoKardex, int, error) {
+func (c *Consultas) Movimientos(ctx context.Context, de Asignacion, p PedidoMovimientos) ([]MovimientoKardex, int, error) {
 	errs := dominio.Errores{}
 	f := FiltroMovimientos{
-		Tramo: p.tramo(errs), Rango: c.rango(errs, p.Desde, p.Hasta),
+		Tramo: p.tramo(errs), Rango: c.rango(errs, p.Desde, p.Hasta), De: de,
 		EstablecimientoID: identificadorOpcional(errs, "establecimientoId", p.EstablecimientoID),
 		ProductoID:        identificadorOpcional(errs, "productoId", p.ProductoID),
 	}
 	if err := errs.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := de.exigirPedido(f.EstablecimientoID); err != nil {
 		return nil, 0, err
 	}
 	for _, t := range p.Tipos {
@@ -313,10 +331,13 @@ func (c *Consultas) Movimientos(ctx context.Context, p PedidoMovimientos) ([]Mov
 }
 
 // MovimientosHoy: página de los documentos del día de un establecimiento.
-func (c *Consultas) MovimientosHoy(ctx context.Context, establecimiento string, p PedidoPagina) ([]dominio.Documento, int, error) {
+func (c *Consultas) MovimientosHoy(ctx context.Context, de Asignacion, establecimiento string, p PedidoPagina) ([]dominio.Documento, int, error) {
 	errs := dominio.Errores{}
 	t, id := p.tramo(errs), identificador(errs, "establecimientoId", establecimiento)
 	if err := errs.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := de.Exigir(id); err != nil {
 		return nil, 0, err
 	}
 	hoy := c.Hoy()
@@ -332,13 +353,16 @@ type PedidoTransferencias struct {
 }
 
 // Transferencias: página, de la más reciente a la más antigua.
-func (c *Consultas) Transferencias(ctx context.Context, p PedidoTransferencias) ([]dominio.Documento, int, error) {
+func (c *Consultas) Transferencias(ctx context.Context, de Asignacion, p PedidoTransferencias) ([]dominio.Documento, int, error) {
 	errs := dominio.Errores{}
 	f := FiltroTransferencias{
-		Tramo: p.tramo(errs), Rango: c.rango(errs, p.Desde, p.Hasta),
+		Tramo: p.tramo(errs), Rango: c.rango(errs, p.Desde, p.Hasta), De: de,
 		EstablecimientoID: identificadorOpcional(errs, "establecimientoId", p.EstablecimientoID), EstadoGuia: p.EstadoGuia,
 	}
 	if err := errs.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := de.exigirPedido(f.EstablecimientoID); err != nil {
 		return nil, 0, err
 	}
 	return c.l.Transferencias(ctx, f)

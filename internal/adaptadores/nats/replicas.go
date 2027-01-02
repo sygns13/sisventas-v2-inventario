@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -40,6 +41,9 @@ const (
 	TipoCatalogoSnapshot     = "pe.sisventas.catalogo.CatalogoSnapshot.v1"
 	TipoEstablecimiento      = "pe.sisventas.organizacion.EstablecimientoActualizado.v1"
 	TipoModulos              = "pe.sisventas.organizacion.ModulosEmpresaActualizados.v1"
+	TipoUsuarioRegistrado    = "pe.sisventas.organizacion.UsuarioEmpresaRegistrado.v1"
+	TipoUsuarioActualizado   = "pe.sisventas.organizacion.UsuarioEmpresaActualizado.v1"
+	TipoUsuarioDesactivado   = "pe.sisventas.organizacion.UsuarioEmpresaDesactivado.v1"
 	TipoOrganizacionSnapshot = "pe.sisventas.organizacion.OrganizacionSnapshot.v1"
 )
 
@@ -86,6 +90,20 @@ type modulos struct {
 	Version     int32 `json:"version"`
 }
 
+// usuario: solo sus establecimientos (H-INV-11). Ni nombres ni roles: los roles
+// salen del token.
+type usuario struct {
+	ID               uuid.UUID    `json:"usuarioId"`
+	Todos            *bool        `json:"todosEstablecimientos"`
+	Establecimientos *[]uuid.UUID `json:"establecimientoIds"`
+	Estado           string       `json:"estado"`
+	Version          int32        `json:"version"`
+}
+
+// estadosUsuario del contrato. Solo INVITADO y ACTIVO operan, igual que en
+// misEstablecimientos de Organización.
+var estadosUsuario = []string{"PENDIENTE_IDP", "INVITADO", "ACTIVO", "INACTIVO", "FALLIDO"}
+
 // decimal del contrato: hasta 12 enteros y 6 decimales (ADR-013). Se revisa
 // aquí para que un valor malo vaya a la DLQ y no se reintente.
 var (
@@ -128,6 +146,18 @@ func (e establecimiento) validar() error {
 	return nil
 }
 
+func (u usuario) validar() error {
+	switch {
+	case u.ID == uuid.Nil || u.Todos == nil || u.Establecimientos == nil || u.Version < 1:
+		return fmt.Errorf("usuario %s sin usuarioId, todosEstablecimientos, establecimientoIds o version", u.ID)
+	case !slices.Contains(estadosUsuario, u.Estado):
+		return fmt.Errorf("usuario %s: estado %q", u.ID, u.Estado)
+	case slices.Contains(*u.Establecimientos, uuid.Nil):
+		return fmt.Errorf("usuario %s: establecimiento sin id", u.ID)
+	}
+	return nil
+}
+
 // Catalogo guarda los productos con sus unidades. Descarta lo que no es más
 // nuevo que lo guardado (R82).
 func Catalogo(ctx context.Context, tx pgx.Tx, e eventos.Event) error {
@@ -153,8 +183,9 @@ func Catalogo(ctx context.Context, tx pgx.Tx, e eventos.Event) error {
 	return eventos.Permanente(fmt.Errorf("tipo inesperado %s", e.Type))
 }
 
-// Organizacion guarda los establecimientos, el estado del módulo Inventario
-// del tenant (H-INV-09, ADR-014) y si factura electrónicamente (H-INV-06).
+// Organizacion guarda los establecimientos, los asignados a cada usuario
+// (H-INV-11), el estado del módulo Inventario del tenant (H-INV-09, ADR-014) y
+// si factura electrónicamente (H-INV-06).
 func Organizacion(ctx context.Context, tx pgx.Tx, e eventos.Event) error {
 	switch e.Type {
 	case TipoEstablecimiento:
@@ -163,6 +194,12 @@ func Organizacion(ctx context.Context, tx pgx.Tx, e eventos.Event) error {
 			return err
 		}
 		return guardarEstablecimientos(ctx, tx, e, []establecimiento{est})
+	case TipoUsuarioRegistrado, TipoUsuarioActualizado, TipoUsuarioDesactivado:
+		var u usuario
+		if err := decodificar(e, &u); err != nil {
+			return err
+		}
+		return guardarUsuarios(ctx, tx, e, []usuario{u})
 	case TipoModulos:
 		var d struct {
 			Modulos               *modulos `json:"modulos"`
@@ -178,15 +215,19 @@ func Organizacion(ctx context.Context, tx pgx.Tx, e eventos.Event) error {
 	case TipoOrganizacionSnapshot:
 		var d struct {
 			Establecimientos *[]establecimiento `json:"establecimientos"`
+			Usuarios         *[]usuario         `json:"usuarios"`
 			Modulos          *modulos           `json:"modulos"`
 		}
 		if err := decodificar(e, &d); err != nil {
 			return err
 		}
-		if d.Establecimientos == nil {
-			return eventos.Permanente(fmt.Errorf("%s sin establecimientos", e.Type))
+		if d.Establecimientos == nil || d.Usuarios == nil {
+			return eventos.Permanente(fmt.Errorf("%s sin establecimientos o sin usuarios", e.Type))
 		}
 		if err := guardarEstablecimientos(ctx, tx, e, *d.Establecimientos); err != nil {
+			return err
+		}
+		if err := guardarUsuarios(ctx, tx, e, *d.Usuarios); err != nil {
 			return err
 		}
 		return guardarModulo(ctx, tx, e, d.Modulos, false, true)
@@ -233,6 +274,28 @@ func guardarEstablecimientos(ctx context.Context, tx pgx.Tx, e eventos.Event, es
 		return err
 	}
 	return sqlc.New(tx).GuardarEstablecimientos(ctx, sqlc.GuardarEstablecimientosParams{TenantID: e.TenantID, Establecimientos: b})
+}
+
+// guardarUsuarios reemplaza completas las asignaciones de los que cambiaron.
+func guardarUsuarios(ctx context.Context, tx pgx.Tx, e eventos.Event, us []usuario) error {
+	for _, u := range us {
+		if err := u.validar(); err != nil {
+			return eventos.Permanente(fmt.Errorf("%s: %w", e.Type, err))
+		}
+	}
+	b, err := json.Marshal(us)
+	if err != nil {
+		return err
+	}
+	q := sqlc.New(tx)
+	cambiados, err := q.GuardarUsuarios(ctx, sqlc.GuardarUsuariosParams{TenantID: e.TenantID, Usuarios: b})
+	if err != nil || len(cambiados) == 0 {
+		return err
+	}
+	if err := q.BorrarUsuarioEstablecimientos(ctx, cambiados); err != nil {
+		return err
+	}
+	return q.InsertarUsuarioEstablecimientos(ctx, sqlc.InsertarUsuarioEstablecimientosParams{TenantID: e.TenantID, Usuarios: b, Cambiados: cambiados})
 }
 
 func guardarModulo(ctx context.Context, tx pgx.Tx, e eventos.Event, m *modulos, requiereAjuste, snapshot bool) error {
@@ -290,7 +353,7 @@ func ConsumirCatalogo(ctx context.Context, js jetstream.JetStream, pool *pgxpool
 // ConsumirOrganizacion: como ConsumirCatalogo, con las de Organización.
 func ConsumirOrganizacion(ctx context.Context, js jetstream.JetStream, pool *pgxpool.Pool) error {
 	return consumir(ctx, js, pool, StreamOrganizacion, DurableOrganizacion, Organizacion,
-		TipoEstablecimiento, TipoModulos, TipoOrganizacionSnapshot)
+		TipoEstablecimiento, TipoUsuarioRegistrado, TipoUsuarioActualizado, TipoUsuarioDesactivado, TipoModulos, TipoOrganizacionSnapshot)
 }
 
 func consumir(ctx context.Context, js jetstream.JetStream, pool *pgxpool.Pool, stream, durable string,

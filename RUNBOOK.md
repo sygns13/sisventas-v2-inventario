@@ -29,7 +29,7 @@ Requisitos: Docker, `task` (go-task), `mkcert`, `git`, PowerShell 5.1+ o pwsh, y
 5. Verificar: `docker ps` muestra `sisventas-v2-inventario-1 (healthy)` y `task e2e -- -run 'TestE2E_Flujo$'` pasa.
 
 `TestE2E_Flujo` usa la empresa B de la semilla: enciende sus módulos, cierra el conteo inicial, ingresa un lote, lo transfiere con
-guía y retira una parte; hace de Facturación publicando los eventos de la guía. Al terminar deja el stock en 0, da de baja lo que
+guía y retira una parte, primero sin tener asignado el destino (403); hace de Facturación publicando los eventos de la guía. Al terminar deja el stock en 0, da de baja lo que
 creó y devuelve los módulos a como estaban. En B quedan el kardex y los documentos.
 
 | Síntoma | Causa / solución |
@@ -44,7 +44,8 @@ creó y devuelve los módulos a como estaban. En B quedan el kardex y los docume
 
 ## 2. Réplicas de Catálogo y Organización
 
-Copias propias de productos y unidades (Catálogo), establecimientos y módulos (Organización). Se llenan con eventos; una fila solo la
+Copias propias de productos y unidades (Catálogo), establecimientos, usuarios con sus establecimientos asignados y módulos
+(Organización). Se llenan con eventos; una fila solo la
 reemplaza una versión mayor. **Cargar o reparar** (servicio nuevo, evento perdido, BD restaurada); repetirlo es seguro:
 
 ```powershell
@@ -62,10 +63,16 @@ todas las empresas, `task snapshots` en `../organizacion` y en `../catalogo` (se
 
 - **Un snapshot no cambia el estado del inventario** de una empresa que ya tenía el módulo encendido (R593): reparar réplicas no
   reinicia el conteo inicial.
+- **Usuarios (H-INV-11): llenar la réplica antes de dar acceso.** Sin su fila activa, un usuario recibe 403 en todos los comandos y
+  consultas por establecimiento. Al desplegar la migración `00008` en un entorno con datos, y después de cargar usuarios sin evento
+  (SQL, BD restaurada; la migración del legado pide sola el snapshot): `task snapshots` en `../organizacion`, sin `-tenant` (todas
+  las empresas) y, antes de abrir, comprobar que ninguna quedó sin usuarios. Lista las que tienen el módulo encendido y ningún
+  usuario activo en la réplica (vacío = todo bien; como superusuario, porque mira todas las empresas):
+  `docker exec sisventas-v2-postgres-1 psql -U postgres -d inventario -c "select tenant_id from estado_tenant e where modulo_on and not exists (select 1 from r_usuarios u where u.tenant_id = e.tenant_id and u.activo)"`.
 - **Empresas anteriores a `07` T6:** `facturacion_on` vacío = desconocido, y se trata como encendido. Se llena con `task replicas`.
 
 Comprobar una empresa. SQL de un tenant:
-`select (select count(*) from r_productos) productos, (select count(*) from r_establecimientos where activo) establecimientos, (select estado from estado_tenant) estado, (select modulo_on from estado_tenant) modulo, (select facturacion_on from estado_tenant) facturacion`.
+`select (select count(*) from r_productos) productos, (select count(*) from r_establecimientos where activo) establecimientos, (select count(*) from r_usuarios where activo) usuarios, (select estado from estado_tenant) estado, (select modulo_on from estado_tenant) modulo, (select facturacion_on from estado_tenant) facturacion`.
 
 ## 3. Reservas atascadas
 
@@ -246,7 +253,17 @@ afectado. Verificar con `task replicas -- -tenant <uuid>`.
 - **Log `particiones del kardex`** con error: el job no pudo crear los meses siguientes (se adelanta 3; reintenta al reiniciar y cada
   24 h). Corregir la causa antes de que empiece un mes sin partición: sus movimientos no se pierden, van a `movimientos_default`, pero
   desde entonces la partición de ese mes ya no se puede crear sin una migración que los mueva.
-- Errores esperables de la API: 409 (`Idempotency-Key` en curso, módulo apagado, conteo: §5), 412 (`If-Match` viejo: volver a leer) y 422
+- **403 inesperado** (también `FORBIDDEN` en GraphQL). El mensaje dice cuál es:
+  - "No tiene asignado ese establecimiento": se le asigna en la pantalla de usuarios (Organización); rige en segundos, sin volver a
+    iniciar sesión. Ya asignado y sigue: la réplica no siguió a Organización (abajo).
+  - "Su usuario no está habilitado en Inventario" y el log `usuario sin perfil activo en la réplica de Organización`, con
+    `usuario_id` y el tenant: falta en la réplica o está inactivo.
+  - Cualquier otro: el rol no tiene el permiso (`internal/permisos/politica.yaml`).
+
+  Comparar con Organización (`usuarios_empresa.version`). SQL de un tenant:
+  `select u.*, array(select establecimiento_id from r_usuario_establecimientos e where e.usuario_id = u.usuario_id) from r_usuarios u where usuario_id = '<sub>'`.
+  Si la versión es menor o no hay fila: DLQ de `inventario-organizacion` (§7) y `task replicas` (§2).
+- Errores esperables de la API: 403 (arriba), 409 (`Idempotency-Key` en curso, módulo apagado, conteo: §5), 412 (`If-Match` viejo: volver a leer) y 422
   (por campo).
 
 ## 10. Recargar la migración del legado (solo local, R18)

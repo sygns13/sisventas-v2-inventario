@@ -37,6 +37,27 @@ ON CONFLICT (tenant_id, id) DO UPDATE
       activo = EXCLUDED.activo, version = EXCLUDED.version
 WHERE r_establecimientos.version < EXCLUDED.version;
 
+-- Devuelve los que cambiaron: solo a esos se les reemplazan los establecimientos.
+-- name: GuardarUsuarios :many
+INSERT INTO r_usuarios (tenant_id, usuario_id, todos_establecimientos, activo, version)
+SELECT @tenant_id::uuid, u."usuarioId", u."todosEstablecimientos", u.estado IN ('INVITADO', 'ACTIVO'), u.version
+  FROM jsonb_to_recordset(@usuarios::jsonb) AS u("usuarioId" text, "todosEstablecimientos" boolean, estado text, version integer)
+ ORDER BY u."usuarioId"
+ON CONFLICT (tenant_id, usuario_id) DO UPDATE
+  SET todos_establecimientos = EXCLUDED.todos_establecimientos, activo = EXCLUDED.activo, version = EXCLUDED.version
+WHERE r_usuarios.version < EXCLUDED.version
+RETURNING usuario_id;
+
+-- name: BorrarUsuarioEstablecimientos :exec
+DELETE FROM r_usuario_establecimientos WHERE usuario_id = ANY(@usuarios::text[]);
+
+-- name: InsertarUsuarioEstablecimientos :exec
+INSERT INTO r_usuario_establecimientos (tenant_id, usuario_id, establecimiento_id)
+SELECT DISTINCT @tenant_id::uuid, u."usuarioId", e.id::uuid
+  FROM jsonb_to_recordset(@usuarios::jsonb) AS u("usuarioId" text, "establecimientoIds" jsonb)
+ CROSS JOIN LATERAL jsonb_array_elements_text(u."establecimientoIds") AS e(id)
+ WHERE u."usuarioId" = ANY(@cambiados::text[]);
+
 -- Un tenant nuevo con el módulo encendido empieza INICIALIZANDO; también al reactivarlo (H-INV-09).
 -- Un snapshot no dice si hubo una reactivación: si el módulo sigue encendido no toca nada, ni la versión, para que
 -- los eventos pendientes de apagado y encendido se apliquen igual.

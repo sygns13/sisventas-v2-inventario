@@ -121,6 +121,9 @@ func TestE2E_ReplicasDesdeSnapshots(t *testing.T) {
 		{"establecimientos", "organizacion",
 			"SELECT id, codigo, codigo_sunat, nombre, direccion, ubigeo, es_almacen, activo, version FROM establecimientos" + deTenant + " ORDER BY id",
 			"SELECT id, codigo, codigo_sunat, nombre, direccion, ubigeo, es_almacen, activo, version FROM r_establecimientos" + deTenant + " ORDER BY id"},
+		{"usuarios", "organizacion",
+			"SELECT id, todos_establecimientos, estado IN ('INVITADO', 'ACTIVO'), version, ARRAY(SELECT e.establecimiento_id FROM usuario_establecimientos e WHERE e.tenant_id = u.tenant_id AND e.usuario_id = u.id ORDER BY 1) FROM usuarios_empresa u" + deTenant + " ORDER BY id",
+			"SELECT usuario_id, todos_establecimientos, activo, version, ARRAY(SELECT e.establecimiento_id FROM r_usuario_establecimientos e WHERE e.tenant_id = u.tenant_id AND e.usuario_id = u.usuario_id ORDER BY 1) FROM r_usuarios u" + deTenant + " ORDER BY usuario_id"},
 		{"módulo", "organizacion",
 			"SELECT habilitado FROM modulos_empresa" + deTenant + " AND upper(modulo) = 'INVENTARIO'",
 			"SELECT modulo_on FROM estado_tenant" + deTenant},
@@ -131,7 +134,8 @@ func TestE2E_ReplicasDesdeSnapshots(t *testing.T) {
 
 	// Réplicas vacías: lo que aparezca después viene de los snapshots. El estado
 	// del tenant no se toca (desde T7 es dato propio).
-	consultar(t, "inventario", "DELETE FROM r_producto_unidades"+deTenant+"; DELETE FROM r_productos"+deTenant+"; DELETE FROM r_establecimientos"+deTenant)
+	consultar(t, "inventario", "DELETE FROM r_producto_unidades"+deTenant+"; DELETE FROM r_productos"+deTenant+"; DELETE FROM r_establecimientos"+deTenant+
+		"; DELETE FROM r_usuario_establecimientos"+deTenant+"; DELETE FROM r_usuarios"+deTenant)
 	out, err := ejecutar(t, "sisventas-v2-inventario-1", "/inventario", "replicas", "-tenant", tid)
 	if err != nil || !strings.Contains(out, "snapshots encolados: organizacion=1") {
 		t.Fatalf("inventario replicas: %v\n%s", err, out)

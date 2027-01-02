@@ -40,7 +40,7 @@ func (h handlers) modificarLote(w http.ResponseWriter, r *http.Request) {
 		escribirError(w, r, err)
 		return
 	}
-	l, err := h.inv.ModificarLote(r.Context(), id, version, d)
+	l, err := h.inv.ModificarLote(r.Context(), actor(r), id, version, d)
 	if err != nil {
 		escribirError(w, r, err)
 		return
@@ -65,7 +65,7 @@ func (h handlers) ordenarLotes(w http.ResponseWriter, r *http.Request) {
 	}
 	err := errs.Err()
 	if err == nil {
-		err = h.inv.OrdenarLotes(r.Context(), establecimiento, producto, ids)
+		err = h.inv.OrdenarLotes(r.Context(), actor(r), establecimiento, producto, ids)
 	}
 	if err != nil {
 		escribirError(w, r, err)
@@ -78,7 +78,7 @@ func (h handlers) ordenarLotes(w http.ResponseWriter, r *http.Request) {
 func (h handlers) desactivarLote(w http.ResponseWriter, r *http.Request) {
 	id, err := idRecurso(r)
 	if err == nil {
-		err = h.inv.DesactivarLote(r.Context(), id)
+		err = h.inv.DesactivarLote(r.Context(), actor(r), id)
 	}
 	if err != nil {
 		escribirError(w, r, err)

@@ -40,17 +40,17 @@ func (f *falso) RegistrarTransferencia(context.Context, string, aplicacion.Datos
 	return dominio.Documento{}, nil
 }
 
-func (f *falso) ModificarLote(context.Context, uuid.UUID, int, dominio.DatosLote) (dominio.Lote, error) {
+func (f *falso) ModificarLote(context.Context, string, uuid.UUID, int, dominio.DatosLote) (dominio.Lote, error) {
 	f.llamadas++
 	return dominio.Lote{Version: 7}, nil
 }
 
-func (f *falso) OrdenarLotes(context.Context, uuid.UUID, uuid.UUID, []uuid.UUID) error {
+func (f *falso) OrdenarLotes(context.Context, string, uuid.UUID, uuid.UUID, []uuid.UUID) error {
 	f.llamadas++
 	return nil
 }
 
-func (f *falso) DesactivarLote(context.Context, uuid.UUID) error {
+func (f *falso) DesactivarLote(context.Context, string, uuid.UUID) error {
 	f.llamadas++
 	return nil
 }

@@ -29,6 +29,9 @@ const (
 	SnapshotsTodos = "inventario:snapshots-todos"
 )
 
+// RolReportes: sin ningún establecimiento asignado, lee todos (H-INV-11, R684).
+const RolReportes = "reportes-lectura"
+
 //go:embed politica.yaml
 var fsys embed.FS
 

@@ -1,5 +1,6 @@
 -- Subgrafo GraphQL (07-inventario T8; H-INV-08). Corren en la transacción del tenant: RLS filtra. Con el módulo apagado
 -- ninguna devuelve stock (R640); el kardex y las transferencias son histórico y se siguen viendo.
+-- permitidos: los establecimientos del usuario (H-INV-11); NULL = todos.
 
 -- name: InventarioPagina :many
 SELECT * FROM inventario_stock
@@ -36,6 +37,7 @@ SELECT e.producto_id, e.establecimiento_id, e.fisico, e.reservado, e.costo_prome
   LEFT JOIN r_establecimientos t ON t.tenant_id = e.tenant_id AND t.id = e.establecimiento_id
   LEFT JOIN r_productos p ON p.tenant_id = e.tenant_id AND p.id = e.producto_id
  WHERE e.producto_id = ANY(@productos::uuid[]) AND NOT EXISTS (SELECT 1 FROM estado_tenant WHERE estado = 'APAGADO')
+   AND (sqlc.narg(permitidos)::uuid[] IS NULL OR e.establecimiento_id = ANY(sqlc.narg(permitidos)::uuid[]))
  ORDER BY t.codigo, e.establecimiento_id;
 
 -- vigentes: solo los activos que no vencieron antes de hoy.
@@ -50,6 +52,7 @@ SELECT l.* FROM jsonb_to_recordset(@claves::jsonb) AS c(producto_id uuid, establ
 -- name: LotesPagina :many
 SELECT * FROM lotes
  WHERE (sqlc.narg(establecimiento_id)::uuid IS NULL OR establecimiento_id = sqlc.narg(establecimiento_id))
+   AND (sqlc.narg(permitidos)::uuid[] IS NULL OR establecimiento_id = ANY(sqlc.narg(permitidos)::uuid[]))
    AND (sqlc.narg(producto_id)::uuid IS NULL OR producto_id = sqlc.narg(producto_id))
    AND (sqlc.narg(activo)::boolean IS NULL OR activo = sqlc.narg(activo))
    AND (NOT @con_stock::boolean OR fisico > 0)
@@ -61,6 +64,7 @@ SELECT * FROM lotes
 -- name: ContarLotes :one
 SELECT count(*) FROM lotes
  WHERE (sqlc.narg(establecimiento_id)::uuid IS NULL OR establecimiento_id = sqlc.narg(establecimiento_id))
+   AND (sqlc.narg(permitidos)::uuid[] IS NULL OR establecimiento_id = ANY(sqlc.narg(permitidos)::uuid[]))
    AND (sqlc.narg(producto_id)::uuid IS NULL OR producto_id = sqlc.narg(producto_id))
    AND (sqlc.narg(activo)::boolean IS NULL OR activo = sqlc.narg(activo))
    AND (NOT @con_stock::boolean OR fisico > 0)
@@ -76,6 +80,7 @@ SELECT * FROM lotes WHERE id = ANY(@ids::uuid[]);
 SELECT * FROM movimientos
  WHERE registrado_en >= @registrado_desde AND registrado_en < @registrado_hasta
    AND (sqlc.narg(establecimiento_id)::uuid IS NULL OR establecimiento_id = sqlc.narg(establecimiento_id))
+   AND (sqlc.narg(permitidos)::uuid[] IS NULL OR establecimiento_id = ANY(sqlc.narg(permitidos)::uuid[]))
    AND (sqlc.narg(producto_id)::uuid IS NULL OR producto_id = sqlc.narg(producto_id))
    AND (sqlc.narg(tipos)::text[] IS NULL OR tipo = ANY(sqlc.narg(tipos)::text[]))
  ORDER BY registrado_en DESC, id DESC LIMIT @limite OFFSET @desde;
@@ -84,6 +89,7 @@ SELECT * FROM movimientos
 SELECT count(*) FROM movimientos
  WHERE registrado_en >= @registrado_desde AND registrado_en < @registrado_hasta
    AND (sqlc.narg(establecimiento_id)::uuid IS NULL OR establecimiento_id = sqlc.narg(establecimiento_id))
+   AND (sqlc.narg(permitidos)::uuid[] IS NULL OR establecimiento_id = ANY(sqlc.narg(permitidos)::uuid[]))
    AND (sqlc.narg(producto_id)::uuid IS NULL OR producto_id = sqlc.narg(producto_id))
    AND (sqlc.narg(tipos)::text[] IS NULL OR tipo = ANY(sqlc.narg(tipos)::text[]));
 
@@ -111,6 +117,8 @@ SELECT count(*) FROM documentos_movimiento
 SELECT * FROM documentos_movimiento
  WHERE tipo = 'TRANSFERENCIA' AND creado_en >= @creado_desde AND creado_en < @creado_hasta
    AND (sqlc.narg(establecimiento_id)::uuid IS NULL OR sqlc.narg(establecimiento_id) IN (establecimiento_id, establecimiento_destino_id))
+   AND (sqlc.narg(permitidos)::uuid[] IS NULL OR establecimiento_id = ANY(sqlc.narg(permitidos)::uuid[])
+        OR establecimiento_destino_id = ANY(sqlc.narg(permitidos)::uuid[]))
    AND (sqlc.narg(estado_guia)::text IS NULL OR guia->>'estado' = sqlc.narg(estado_guia))
  ORDER BY creado_en DESC, id DESC LIMIT @limite OFFSET @desde;
 
@@ -118,6 +126,8 @@ SELECT * FROM documentos_movimiento
 SELECT count(*) FROM documentos_movimiento
  WHERE tipo = 'TRANSFERENCIA' AND creado_en >= @creado_desde AND creado_en < @creado_hasta
    AND (sqlc.narg(establecimiento_id)::uuid IS NULL OR sqlc.narg(establecimiento_id) IN (establecimiento_id, establecimiento_destino_id))
+   AND (sqlc.narg(permitidos)::uuid[] IS NULL OR establecimiento_id = ANY(sqlc.narg(permitidos)::uuid[])
+        OR establecimiento_destino_id = ANY(sqlc.narg(permitidos)::uuid[]))
    AND (sqlc.narg(estado_guia)::text IS NULL OR guia->>'estado' = sqlc.narg(estado_guia));
 
 -- Avance del conteo inicial de los establecimientos activos.

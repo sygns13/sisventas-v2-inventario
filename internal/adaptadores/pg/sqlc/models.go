@@ -195,6 +195,20 @@ type RProductoUnidade struct {
 	Activo      bool
 }
 
+type RUsuario struct {
+	TenantID              uuid.UUID
+	UsuarioID             string
+	TodosEstablecimientos bool
+	Activo                bool
+	Version               int32
+}
+
+type RUsuarioEstablecimiento struct {
+	TenantID          uuid.UUID
+	UsuarioID         string
+	EstablecimientoID uuid.UUID
+}
+
 type Reserva struct {
 	ID               uuid.UUID
 	TenantID         uuid.UUID
